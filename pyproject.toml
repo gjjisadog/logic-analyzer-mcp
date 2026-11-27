@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "slogic16u3-mcp"
+version = "0.1.0"
+description = "Headless Sipeed SLogic16U3 capture and waveform analysis over MCP"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "GPL-3.0"}
+dependencies = ["mcp>=2,<3", "numpy>=1.24"]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "tomli>=2; python_version<'3.11'"]
+
+[project.scripts]
+slogic-mcp = "slogic_mcp.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["slogic_mcp*"]
+
+[tool.setuptools.package-data]
+slogic_mcp = ["bin/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
