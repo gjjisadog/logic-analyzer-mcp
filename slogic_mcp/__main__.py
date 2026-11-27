@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import __version__
 from .backend import Backend, LogicError, capabilities
@@ -15,10 +16,11 @@ def client_config(client: str) -> str:
         env["SLOGIC_CLI"] = str(backend.find_cli())
     except LogicError:
         pass
-    entry = {"command": sys.executable, "args": ["-m", "slogic_mcp"], "env": env}
+    server_args = [] if getattr(sys, "frozen", False) else ["-m", "slogic_mcp"]
+    entry = {"command": sys.executable, "args": server_args, "env": env}
     if client == "codex":
         return ("[mcp_servers.slogic16u3]\ncommand = " + json.dumps(sys.executable, ensure_ascii=False) +
-                '\nargs = ["-m", "slogic_mcp"]\ntool_timeout_sec = 330\n' +
+                '\nargs = ' + json.dumps(server_args) + '\ntool_timeout_sec = 330\n' +
                 "[mcp_servers.slogic16u3.env]\n" +
                 "\n".join(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in env.items()) + "\n")
     if client == "dsh":
@@ -38,9 +40,15 @@ def main():
     sub.add_parser("capabilities", help="Print offline capabilities as JSON")
     config = sub.add_parser("config", help="Print client configuration without changing profiles")
     config.add_argument("--client", choices=("codex", "claude", "cursor", "dsh"), default="codex")
+    config.add_argument("--output", type=Path, help="Save UTF-8 configuration to this file")
     args = parser.parse_args()
     if args.action == "config":
-        print(client_config(args.client))
+        content = client_config(args.client)
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(content + "\n", encoding="utf-8")
+        else:
+            print(content)
     elif args.action == "capabilities":
         print(json.dumps(capabilities(), indent=2))
     elif args.action == "status":

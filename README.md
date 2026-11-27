@@ -4,9 +4,34 @@
 为 **Sipeed SLogic16U3** 提供 MCP 工具。使用 Sipeed 官方 USB 核心，采集不依赖 PulseView，
 PWM、死区和协议分析复用 ATK 的分析引擎。支持标准 MCP stdio，可连接 Codex、Claude、Cursor 和 DeepSeek Harness（DSH）。
 
-当前版本 `0.1.0`。已在 macOS arm64 编译、运行原生测试、Python 测试和模拟 MCP 调用；
-开发时未连接 SLogic16U3，真实采样、最高带宽、阈值精度和断开恢复尚未验证。
-Windows/Linux 提供源码构建方式，尚未在这两个系统运行验证。
+当前版本 `0.1.1`，提供内置 Python 和 USB 运行库的编译安装包。
+发布流程在各平台检查原生程序、安装、路径重定位、客户端配置和 MCP stdio 调用。
+构建环境未连接 SLogic16U3，真实采样、最高带宽、阈值精度和断开恢复尚未验证。
+
+## 编译安装包
+
+从 [GitHub Releases](https://github.com/gjjisadog/slogic-mcp/releases/latest) 下载对应平台文件，
+无需安装 Python、pip、CMake 或其他编译工具。
+
+| 平台 | 文件 | 安装方式 |
+| --- | --- | --- |
+| Windows x64 | `Windows-x64-Setup-*.exe` | 双击安装，默认安装到 `%LOCALAPPDATA%\SLogic16U3MCP` |
+| Windows x64 便携版 | `windows-x64-*.zip` | 完整解压后双击 `install.cmd`，也可直接运行其中的程序 |
+| Linux x64 | `linux-x64-*.tar.gz` | 解压后运行 `./install.sh` |
+| macOS Apple Silicon | `macos-arm64-*.tar.gz` | 解压后运行 `./install.sh` |
+| macOS Intel | `macos-x64-*.tar.gz` | 解压后运行 `./install.sh` |
+
+Linux/macOS 默认安装到 `~/.local/share/slogic-mcp`，可用 `./install.sh /目标目录` 指定路径。
+Linux 包基于 Ubuntu 22.04。macOS 包未经过 Apple 公证，如被系统拦截，请在“隐私与安全性”中批准运行。
+Windows 设备仍需 WinUSB 驱动；Linux 可能需要下文中的 udev 权限规则。
+
+安装会在安装目录的 `configs/` 下生成 Codex、Claude、Cursor 和 DSH 配置，保留客户端原有配置文件。
+将对应片段合并到 MCP 客户端配置后重启；DSH 可直接运行 `dsh web --patch <安装目录>/configs/dsh.cordis.yml`。
+移动安装目录后，重新运行其中的 `generate-config.ps1` 或 `generate-config.sh` 更新绝对路径。
+压缩包内的 `_internal/` 必须与主程序一起保留，不能仅复制单个可执行文件。
+
+`SHA256SUMS.txt` 提供校验值；包内 `manifest.json` 记录源码提交与依赖版本，`licenses/` 保存运行库许可证。
+构建脚本为 `packaging/build_release.py`，GitHub Actions 仅在所有平台验证通过后发布安装包。
 
 ## 工具
 

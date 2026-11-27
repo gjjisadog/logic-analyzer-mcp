@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(slogic16u3_mcp VERSION 0.1.0 LANGUAGES C)
+project(slogic16u3_mcp VERSION 0.1.1 LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 find_package(PkgConfig REQUIRED)

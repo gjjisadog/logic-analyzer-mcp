@@ -1,0 +1,124 @@
+name: Build and publish compiled installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, platform: windows-x64}
+          - {os: ubuntu-22.04, platform: linux-x64}
+          - {os: macos-15, platform: macos-arm64}
+          - {os: macos-15-intel, platform: macos-x64}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev ninja-build
+      - name: Install macOS native dependencies
+        if: runner.os == 'macOS'
+        run: brew install libusb pkg-config ninja
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libusb mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ninja
+      - name: Set Windows build paths
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          'C:\msys64\ucrt64\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+      - name: Install build dependencies
+        run: python -m pip install -e ".[test]" "pyinstaller==6.22.3"
+      - name: Build native capture CLI
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure
+      - name: Run Python tests (POSIX synthetic CLI)
+        if: runner.os != 'Windows'
+        run: python -m pytest -q
+      - name: Run Windows analysis, configuration and native tests
+        if: runner.os == 'Windows'
+        run: python -m pytest -q tests/test_analysis_engine.py tests/test_frozen_config.py tests/test_stdio.py -k "not stdio_end_to_end"
+      - name: Build offline package and installer
+        shell: bash
+        run: |
+          native=build/slogic-cli
+          if [ "$RUNNER_OS" = Windows ]; then native=build/slogic-cli.exe; fi
+          python packaging/build_release.py --platform '${{ matrix.platform }}' --native "$native"
+      - name: Verify Windows ZIP and Setup.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = (Get-ChildItem dist/release/*.zip).FullName
+          $installer = (Get-ChildItem dist/release/*.exe).FullName
+          python packaging/verify_release.py --archive $archive --installer $installer
+          if ($LASTEXITCODE -ne 0) { throw 'Offline package verification failed' }
+      - name: Verify macOS and Linux archives
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python packaging/verify_release.py --archive dist/release/*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/release/*
+          if-no-files-found: error
+          compression-level: 0
+  publish:
+    name: Publish verified installers
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          tag="v$version"
+          if git rev-parse "$tag^{}" >/dev/null 2>&1; then
+            test "$(git rev-parse HEAD)" = "$(git rev-parse "$tag^{}")"
+          else
+            git tag "$tag"
+            git push origin "$tag"
+          fi
+          (cd release-assets && sha256sum *.exe *.zip *.tar.gz > SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-assets/* --clobber
+            gh release edit "$tag" --latest --notes-file packaging/RELEASE_NOTES.md
+          else
+            gh release create "$tag" release-assets/* --verify-tag --latest \
+              --title "$tag — 编译安装包" --notes-file packaging/RELEASE_NOTES.md
+          fi
