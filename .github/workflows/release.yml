@@ -81,6 +81,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             "-DCMAKE_C_COMPILER=$env:SLOGIC_MINGW_BIN\gcc.exe" `
+            "-DCMAKE_CXX_COMPILER=$env:SLOGIC_MINGW_BIN\g++.exe" `
             "-DCMAKE_MAKE_PROGRAM=$env:SLOGIC_MINGW_BIN\ninja.exe" `
             "-DPKG_CONFIG_EXECUTABLE=$env:SLOGIC_MINGW_BIN\pkgconf.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Native configuration failed' }

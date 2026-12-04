@@ -1,4 +1,4 @@
-SLogic16U3 MCP — compiled offline package
+SLogic MCP (SLogic16U3, ATK-DL16 and DL16 Plus) — compiled offline package
 
 Python, analysis dependencies, native capture CLI and USB runtime libraries are included.
 No Python installation, package downloads or compiler are needed on the target computer.
@@ -16,21 +16,36 @@ DSH: dsh web --patch <installation>/configs/dsh.cordis.yml
 Existing client profiles are not edited by the installer.
 If you move the installation, rerun generate-config.sh or generate-config.ps1.
 
+Open the .sr returned by logic_view_waveform in PulseView with its sibling .pvs
+to see AI-marked points, ranges and the initial focus. Copy both files to share a view.
+To launch locally, use launch=true and install PulseView on the server desktop.
+Set PULSEVIEW_BIN in the MCP environment if the executable is outside PATH.
+
+Protocol workflows accept hardware capture IDs and imported .sr recordings.
+Use logic_search_events, logic_compare_captures and logic_assert_events for UART/I2C/SPI.
+Use logic_channel_activity and logic_uart_baud_candidates to inspect unknown signals.
+Use logic_decode_link for Hybrid30K UART frame decoding and CBB CRC32 checks.
+For additional protocol decoders, install sigrok-cli with libsigrokdecode and set SIGROK_CLI
+to its absolute executable path in the MCP service environment. Query logic_decoders for pins
+and options, then run logic_decode_external on a capture ID.
+
 Command-line examples:
   slogic-mcp --version
   slogic-mcp status
+  slogic-mcp decode-link "capture.sr" --channel 0
   slogic-mcp config --client codex
   slogic-mcp config --client dsh --output slogic.cordis.yml
   slogic-mcp                 (starts MCP stdio; waiting for input is normal)
 
-Windows requires the SLogic device's WinUSB driver; the installer does not replace drivers.
+Windows requires the analyzer's WinUSB driver; the installer does not replace drivers.
 Linux USB permissions: install the following udev rule as an administrator if needed:
   SUBSYSTEM=="usb", ATTR{idVendor}=="359f", ATTR{idProduct}=="3031", MODE="0660", TAG+="uaccess"
+  SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="ffcc", MODE="0660", TAG+="uaccess"
 Reload udev rules and reconnect the device. Headless deployments need suitable group permissions.
 macOS packages have an ad-hoc signature, not Apple notarization. If macOS blocks downloaded
 executables, approve the application in System Settings > Privacy & Security.
 
-No SLogic16U3 hardware is connected in the release build environment. Device capture,
+No analyzer hardware is connected in the release build environment. Device capture,
 maximum throughput and voltage calibration still need hardware verification.
 Packages are tested for native startup, relocatability and MCP tool discovery/calls.
 For corresponding source, the exact commit and dependency versions, see manifest.json and SOURCE.txt.

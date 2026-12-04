@@ -9,7 +9,7 @@ def bit_to_samples(raw_bytes: bytes, max_samples: int = None) -> np.ndarray:
 
     arr = np.frombuffer(raw_bytes, dtype=np.uint8)
     # Unpack bits with bitorder='little' (bit 0 first)
-    bits = np.unpackbits(arr, bitorder='little')
+    bits = np.unpackbits(arr if max_samples is None else arr[:(max_samples + 7) // 8], bitorder='little')
     if max_samples is not None and len(bits) > max_samples:
         bits = bits[:max_samples]
     return bits

@@ -132,7 +132,10 @@ def test_path_escape_is_rejected(fake_backend):
 
 
 def test_incomplete_capture_cannot_be_loaded(fake_backend, monkeypatch):
-    def bad_capture(*a, **k):
+    run = fake_backend.run
+    def bad_capture(args, **k):
+        if args == ["status"]:
+            return run(args, **k)
         raise LogicError("CAPTURE_TIMEOUT", "No trigger")
     monkeypatch.setattr(fake_backend, "run", bad_capture)
     result = api.logic_capture()
@@ -149,6 +152,8 @@ def test_success_flag_does_not_override_sample_contract(fake_backend, monkeypatc
     run = fake_backend.run
     def corrupt_result(args, **kwargs):
         result = run(args, **kwargs)
+        if args == ["status"]:
+            return result
         if problem == "rate":
             result["sample_rate_hz"] //= 2
         elif problem == "count":

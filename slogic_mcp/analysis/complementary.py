@@ -28,6 +28,7 @@ class ComplementaryMeasurement:
     shoot_through_risk: bool
     valid: bool
     message: str
+    first_overlap_samples: Optional[tuple[int, int]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -78,6 +79,7 @@ def analyze_complementary_pair(
 
     overlap_count = 0
     max_overlap_ns = 0.0
+    first_overlap_samples = None
     if has_overlap:
         diff_ov = np.diff(overlap_mask.astype(np.int8))
         starts = np.where(diff_ov == 1)[0] + 1
@@ -87,6 +89,7 @@ def analyze_complementary_pair(
         if overlap_mask[-1]:
             ends = np.append(ends, len(overlap_mask))
 
+        first_overlap_samples = (int(starts[0]), int(ends[0]) - 1)
         overlap_count = len(starts)
         durations = (ends - starts) / sample_rate * 1e9
         max_overlap_ns = float(np.max(durations)) if len(durations) > 0 else 0.0
@@ -181,6 +184,7 @@ def analyze_complementary_pair(
         falling_deadtime_max_ns=dt_f_max,
         deadtime_min_ns=min_dt,
         deadtime_max_ns=max_dt,
+        first_overlap_samples=first_overlap_samples,
         has_overlap=has_overlap,
         overlap_count=overlap_count,
         max_overlap_duration_ns=max_overlap_ns,

@@ -77,7 +77,7 @@ def main():
                "--add-binary", f"{native}:slogic_mcp/bin"]
     if sys.platform == "win32":
         mingw = Path(os.environ.get("SLOGIC_MINGW_BIN", "C:/msys64/ucrt64/bin"))
-        for name in ("libusb-1.0.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll"):
+        for name in ("libusb-1.0.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"):
             dll = mingw / name
             if not dll.is_file():
                 raise FileNotFoundError(dll)
@@ -95,12 +95,14 @@ def main():
             (staging / source.name).chmod(0o755)
     copy_licenses(staging / "licenses")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    manifest = {"product": "SLogic16U3 MCP", "version": version, "platform": args.platform,
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
+    manifest = {"product": "SLogic MCP", "source_dirty": dirty, "version": version, "platform": args.platform,
                 "source_commit": commit, "python": platform.python_version(), "offline": True,
                 "dependencies": {d.metadata["Name"]: d.version for d in importlib.metadata.distributions()}}
     (staging / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     (staging / "SOURCE.txt").write_text(
-        f"Corresponding source: https://github.com/gjjisadog/slogic-mcp/tree/{commit}\n"
+        ("Local development build based on " if dirty else "Corresponding source: ")
+        + f"https://github.com/gjjisadog/slogic-mcp/tree/{commit}\n"
         "Includes the native adapter, vendored GPL core, Python analysis, packaging scripts and build instructions.\n"
         "Python and package versions are recorded in manifest.json; licenses are in licenses/.\n", encoding="utf-8")
     release = ROOT / "dist" / "release"

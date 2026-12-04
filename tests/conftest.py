@@ -14,12 +14,23 @@ def fake_backend(tmp_path, monkeypatch):
     """An explicitly synthetic external CLI; never evidence of physical hardware validation."""
     cli = tmp_path / "fake-slogic-cli"
     cli.write_text(f"#!{sys.executable}\n" + '''
-import json, pathlib, sys
+import json, os, pathlib, sys, time
 import numpy as np
 if sys.argv[1] == "status":
-    print(json.dumps({"success": True, "connected": True, "devices": [{"port": "usb/1-2"}]}))
+    devices = [{"port": "usb/1-2", "serial": "SI-123"}]
+    if os.getenv("TEST_ATK"):
+        devices.append({"port": "usb/1-3", "serial": "AT-123", "backend": "atk", "model": "ATK-DL16 family"})
+    print(json.dumps({"success": True, "connected": True, "devices": devices}))
+    raise SystemExit()
+if sys.argv[1] == "atk-info":
+    print(json.dumps({"success": True, "model": "ATK-DL16 Plus", "usb_link": "USB3"}))
     raise SystemExit()
 args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+if os.getenv("TEST_WAIT") and "--cancel-file" in args:
+    marker = pathlib.Path(args["--cancel-file"])
+    while not marker.exists():
+        time.sleep(0.02)
+    raise SystemExit(1)
 mode = int(args["--channels"])
 rate = int(args["--sample-rate"])
 count = int(args["--samples"])
@@ -28,6 +39,16 @@ t = np.arange(count) % 100
 high = ((t >= 10) & (t < 45)).astype(np.uint16)
 low = ((t >= 55) & (t < 95)).astype(np.uint16)
 values = high | (low << 1) | (high << 3) | ((t % 2) << 15)
+if sys.argv[1] == "atk-capture":
+    folder = pathlib.Path(args["--out"])
+    for ch in range(16):
+        if mode & (1 << ch):
+            (folder / f"ch{ch:02d}.bits").write_bytes(np.packbits((values >> ch) & 1, bitorder="little").tobytes())
+    print(json.dumps({"success": True, "model": "ATK-DL16 Plus", "sample_rate_hz": rate,
+        "actual_samples": count, "requested_samples": count, "data_integrity": "COMPLETE",
+        "triggered": args["--trigger"] != "none", "trigger_sample": count * int(args["--pretrigger-percent"]) // 100,
+        "evidence_source": "HARDWARE_CAPTURE"}))
+    raise SystemExit()
 pathlib.Path(args["--out"]).write_bytes(values.astype("u1" if mode <= 8 else "<u2").tobytes())
 print(json.dumps({"success": True, "sample_rate_hz": rate, "channel_mode": mode,
     "unitsize": 1 if mode <= 8 else 2, "requested_samples": count, "actual_samples": count,

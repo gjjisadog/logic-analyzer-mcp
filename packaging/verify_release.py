@@ -30,12 +30,36 @@ async def verify_stdio(executable: Path, data: Path):
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = await session.list_tools()
-            assert len(tools.tools) == 9, tools
+            assert len(tools.tools) == 22, tools
             async def call(name, args=None):
                 response = await session.call_tool(name, args or {})
                 assert not response.is_error, response
                 return json.loads(response.content[0].text)
-            assert (await call("logic_capabilities"))["model"] == "SLogic16U3"
+            caps = await call("logic_capabilities")
+            assert {p["model"] for p in caps["profiles"]} == {"SLogic16U3", "ATK-DL16", "ATK-DL16 Plus"}
+            data.mkdir(parents=True, exist_ok=True)
+            fixture = data / "offline pulse.sr"
+            with zipfile.ZipFile(fixture, "w") as archive:
+                archive.writestr("version", "2")
+                archive.writestr("metadata", "[global]\nsigrok version=0.5.2\n[device 1]\ncapturefile=logic-1\n"
+                                 "total probes=1\nunitsize=1\nsamplerate=1 MHz\nprobe1=PWM\n")
+                archive.writestr("logic-1-1", (bytes(10) + bytes([1]) * 10) * 20)
+            replay = await call("logic_import_sr", {"path": str(fixture)})
+            cid = replay["capture_id"]
+            view = await call("logic_view_waveform", {"capture_id": cid, "markers": [
+                {"label": "PWM 高电平", "start_sample": 10, "end_sample": 19}]})
+            assert Path(view["waveform_path"]).is_file() and Path(view["setup_path"]).is_file()
+            assert view["launch_status"] == "not_requested"
+            survey = await call("logic_channel_activity", {"capture_id": cid})
+            assert survey["channels"][0]["clock_hz"] == 50_000
+            assert (await call("logic_uart_baud_candidates", {"capture_id": cid}))["success"]
+            link = await call("logic_decode_link", {"capture_id": cid, "baud_rate": 100_000})
+            assert link["success"] and link["crc_checked_count"] == 0
+            checked = await call("logic_assert", {"capture_id": cid, "freq_min_hz": 49999, "freq_max_hz": 50001})
+            assert checked["passed"] and checked["evidence_source"] == "IMPORTED_SR", checked
+            exported = await call("logic_export_sr", {"capture_id": cid})
+            assert Path(exported["path"]).is_file()
+            assert (await call("logic_capture_status", {"capture_id": cid}))["state"] == "complete"
             status = await call("logic_status")
             assert status["success"], status
             if not status["connected"]:
@@ -87,7 +111,7 @@ def main():
             target = root / "setup installed MCP Ω"
             result = run(args.installer.resolve(), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", f"/DIR={target}")
             verify_installed(target / name, target / "configs", root / "setup-data")
-        print("Verified: offline installation, relocated Unicode path, bundled native CLI, four client configs and 9 MCP tools")
+        print("Verified: offline installation, relocated Unicode path, bundled native CLI, four client configs and 22 MCP tools")
 
 
 if __name__ == "__main__":

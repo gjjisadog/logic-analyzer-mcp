@@ -13,5 +13,10 @@
   用于每通道 LSB-first 位流分析，不包含 ATK USB 协议。
   `tests/test_analysis_engine.py` 同样从该提交的 `tests/test_analysis.py` 中改编合成波形测试。
 
+- `third_party/atkdl16/` 基于同一 GPL-3.0 项目
+  [ATK-Logic-Mcp/core](https://github.com/gjjisadog/ATK-Logic-Mcp/tree/664d828f8861b7104abf920496c86d89c08bb37b/core)，
+  提交 `664d828f8861b7104abf920496c86d89c08bb37b`。沿用设备协议、USB 收发、能力与板载缓冲采集。
+  本项目适配了按完整 USB 端口打开设备、精确采样深度、取消、触发确认与逐通道位流输出；原生适配入口为 `native/atk.cpp`。
+
 更新后端时应重新核对采样率、通道档位、USB 链路限速、首字节丢弃、
 采样格式、触发以及报告语义，并运行 CTest 和 pytest。

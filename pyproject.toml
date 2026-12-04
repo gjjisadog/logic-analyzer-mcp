@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slogic16u3-mcp"
-version = "0.1.1"
-description = "Headless Sipeed SLogic16U3 capture and waveform analysis over MCP"
+version = "0.4.0"
+description = "Headless Sipeed and ALIENTEK logic capture and waveform analysis over MCP"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "GPL-3.0"}

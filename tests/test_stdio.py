@@ -30,12 +30,12 @@ def test_config_formats():
 def test_stdio_end_to_end(fake_backend):
     async def run():
         params = StdioServerParameters(command=sys.executable, args=["-m", "slogic_mcp"],
-            env={**os.environ, "SLOGIC_CLI": str(fake_backend.cli), "SLOGIC_DATA_DIR": str(fake_backend.data_dir)})
+            env={**os.environ, "TEST_WAIT": "1", "SLOGIC_CLI": str(fake_backend.cli), "SLOGIC_DATA_DIR": str(fake_backend.data_dir)})
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                assert len(tools) == 9
+                assert len(tools) == 22
                 assert "CH0..CH3" in tools["logic_capture"].description
                 async def call(name, args=None):
                     result = await session.call_tool(name, args or {})
@@ -48,6 +48,32 @@ def test_stdio_end_to_end(fake_backend):
                 assert measured["measurement"]["valid"]
                 result = await call("logic_assert", {"capture_id": cap["capture_id"], "freq_min_hz": 49000})
                 assert result["passed"]
+                sr = await call("logic_export_sr", {"capture_id": cap["capture_id"]})
+                replay = await call("logic_import_sr", {"path": sr["path"]})
+                wave = {"capture_id": replay["capture_id"]}
+                view = await call("logic_view_waveform", {**wave, "markers": [{"label": "edge", "start_sample": 1}]})
+                assert Path(view["setup_path"]).is_file() and view["launch_status"] == "not_requested"
+                survey = await call("logic_channel_activity", wave)
+                assert survey["channels"][0]["clock_like"]
+                assert (await call("logic_uart_baud_candidates", wave))["success"]
+                link = await call("logic_decode_link", {**wave, "baud_rate": 500_000})
+                assert link["success"] and link["crc_checked_count"] == 0
+                query = {**wave, "protocol": "spi", "fields": {"mosi": "0x00"}}
+                assert (await call("logic_search_events", query))["success"]
+                assert "verdict" in await call("logic_assert_events", {**query, "min_count": 1})
+                comparison = await call("logic_compare_captures", {"reference_id": cap["capture_id"],
+                                        "actual_id": replay["capture_id"], "protocol": "spi"})
+                assert comparison["verdict"] == "match"
+                checked = await call("logic_assert", {"capture_id": replay["capture_id"], "freq_min_hz": 49000})
+                assert checked["passed"] and checked["evidence_source"] == "IMPORTED_SR"
+                assert (await call("logic_capture_status", {"capture_id": cap["capture_id"]}))["state"] == "complete"
+                job = await call("logic_capture", {"background": True})
+                job_id = {"capture_id": job["capture_id"]}
+                assert (await call("logic_capture_status", job_id))["state"] == "running"
+                assert (await call("logic_capture_cancel", job_id))["state"] == "cancelling"
+                while (await call("logic_capture_status", job_id))["state"] == "cancelling":
+                    await asyncio.sleep(.025)
+                assert (await call("logic_capture_status", job_id))["state"] == "cancelled"
                 bad = await call("logic_capture", {"channels": [15], "sample_rate_hz": 800_000_000})
                 assert bad["error_code"] == "BANDWIDTH_EXCEEDED"
     asyncio.run(asyncio.wait_for(run(), timeout=30))

@@ -1,12 +1,8 @@
-# SLogic16U3 MCP
+# SLogic MCP 多品牌逻辑分析仪
 
-参考 [ATK-Logic-Mcp](https://github.com/gjjisadog/ATK-Logic-Mcp) 的无界面采集和波形分析方式，
-为 **Sipeed SLogic16U3** 提供 MCP 工具。使用 Sipeed 官方 USB 核心，采集不依赖 PulseView，
-PWM、死区和协议分析复用 ATK 的分析引擎。支持标准 MCP stdio，可连接 Codex、Claude、Cursor 和 DeepSeek Harness（DSH）。
+同一个 MCP 服务支持 **Sipeed SLogic16U3** 和 **正点原子 ATK-DL16 / DL16 Plus**。通过 USB 无界面采集，使用同一套工具进行 PWM、互补死区、三相分析及 UART/I²C/SPI 解码。支持 Codex、Claude、Cursor 和 DeepSeek Harness（DSH），已有客户端配置可继续使用。
 
-当前版本 `0.1.1`，提供内置 Python 和 USB 运行库的编译安装包。
-发布流程在各平台检查原生程序、安装、路径重定位、客户端配置和 MCP stdio 调用。
-构建环境未连接 SLogic16U3，真实采样、最高带宽、阈值精度和断开恢复尚未验证。
+源码版本为 `0.4.0`。已发布的 `0.1.x` 安装包只包含 SLogic16U3 后端。两品牌的实机采样、最高带宽、阈值精度与断开恢复需要在台架上验证。
 
 ## 编译安装包
 
@@ -37,20 +33,116 @@ Windows 设备仍需 WinUSB 驱动；Linux 可能需要下文中的 udev 权限�
 
 | 工具 | 用途 |
 | --- | --- |
-| `logic_capabilities` | 离线查询采样率、通道模式、触发和容量限制 |
+| `logic_capabilities` | 无参数返回离线型号规格，传入设备查询实际型号、USB 链路、可用采样率和触发方式 |
 | `logic_status` | 查询设备、USB 端口、序列号及实际链路允许的采样率 |
-| `logic_capture` | 选择物理通道、采样率、阈值和软件触发并保存采样 |
+| `logic_capture` | 选择设备、物理通道、采样率、阈值和触发，支持后台采集 |
+| `logic_capture_status` | 按采集 ID 查询任务状态或完成记录 |
+| `logic_capture_cancel` | 取消本服务的后台采集，返回取消进度或已完成状态 |
+| `logic_export_sr` | 将已校验的数字通道导出为供 PulseView 等工具使用的 .sr 文件 |
+| `logic_import_sr` | 导入现有 .sr 文件，获得可重复测量、解码和断言的新采集 ID |
+| `logic_view_waveform` | 导出带命名标记的 PulseView 会话，可启动桌面查看器并定位第一个标记 |
 | `logic_inspect` | 查看电平跳变及采样点时间戳 |
 | `logic_measure_pwm` | PWM 频率、占空比、抖动及异常脉冲 |
 | `logic_measure_pair` | 两路有效高电平 PWM 的死区及同时为高的重叠 |
 | `logic_measure_three_phase` | 三相 PWM 的频率和占空比对称性 |
 | `logic_decode` | UART 8N1、I2C、SPI 四种模式解码 |
+| `logic_decode_link` | 解码 Hybrid30K DSP↔ARM 的 UART 抓包，逐帧校验 CBB CRC32 并定位异常 |
 | `logic_assert` | 根据完整采样检查频率、占空比、抖动、无重叠及最小死区 |
+| `logic_search_events` | 按 UART、I²C 或 SPI 字段查找事件，返回时间戳、后续字和原始波形位置 |
+| `logic_compare_captures` | 以首个总线事件或复位边沿对齐两条记录，返回第一处内容或时序差异 |
+| `logic_assert_events` | 在整段记录或相对复位的时间窗口内检查事件次数上下限 |
+| `logic_decoders` | 列出本机 sigrok 解码器，按 ID 查询引脚、输入输出、可选参数与默认值 |
+| `logic_decode_external` | 在已有记录上运行 sigrok 解码器，支持堆叠协议层和带时间范围的注释 |
+| `logic_channel_activity` | 查看各路静态电平、边沿数、高电平占比及周期稳定的时钟候选 |
+| `logic_uart_baud_candidates` | 按实测脉宽和 8N1 试解码结果给出波特率候选 |
 
 参数错误、设备缺失、忙、超时和不完整采集均返回 `success: false` 与 `error_code`。
 分析成功仅表示完成计算，测量是否有效应查看 `measurement.valid`，断言是否通过应查看 `passed`。
 
-## 通道与采样率
+## 在同一条采集上排查协议问题
+
+下列参数中的 `good`、`bad` 代表实际的 `capture_id`。内置字段查询支持 UART 8N1、I²C 7 位地址，以及 8 位、MSB 在前的 SPI。通道号沿用采集时的物理编号，`options` 使用 `logic_decode` 的通道、波特率和模式参数。
+
+| 要回答的问题 | MCP 工具和参数 |
+| --- | --- |
+| 第一次 I²C NACK 出现在哪里？ | `logic_search_events` · `{"capture_id":"bad","protocol":"i2c","fields":{"ack":false},"max_hits":1}` |
+| SPI 发出 0x9F 后收到了什么？ | `logic_search_events` · `{"capture_id":"bad","protocol":"spi","options":{"miso_channel":2,"cs_channel":3},"fields":{"mosi":"0x9F"},"following":3}` |
+| 两块板从哪一步开始有差异？ | `logic_compare_captures` · `{"reference_id":"good","actual_id":"bad","protocol":"spi","anchor_channel":4,"edge":"rising","tolerance_us":5}` |
+| 复位释放后 20 ms 内是否开始了 SPI 通信？ | `logic_assert_events` · `{"capture_id":"bad","protocol":"spi","anchor_channel":4,"within_ms":20,"min_count":1}` |
+| 初始化 20 ms 内 I²C NACK 是否为零？ | `logic_assert_events` · `{"capture_id":"bad","protocol":"i2c","fields":{"ack":false},"anchor_channel":4,"within_ms":20,"max_count":0}` |
+
+搜索按字段精确匹配，统计所有命中。每项的 `waveform.arguments` 可直接传给 `logic_inspect` 查看原始边沿，也可将 `channel` 改为同一命中的另一条线。`following` 返回随后解码出的事件，可能跨越片选边界。映射 CS 时，SPI 字带有 `transaction_index` 和 `transaction_start`。采样范围两端均包含在内。SPI 字的起点取第一个有效采样边沿，I²C 的 ACK/NACK 取第九个时钟边沿。
+
+比对分别使用两条记录的采样率换算相对时间，并检查相邻事件间隔及从锚点起的累计时间。容差默认为 10 µs 加参考时长的 100 ppm，分别通过 `tolerance_us`、`clock_tolerance_ppm` 调整。`actual_anchor_channel` 和 `actual_options` 可覆盖故障板的引脚映射。不指定复位通道时，以各自第一个解码事件对齐，启动延迟需用复位边沿比对。默认每条记录比较至多 2048 个事件，可用 `max_events` 调整到 4096。重复的相同事务可能有多种对应关系。若仅比较到相同前缀且到达上限，结果为 `inconclusive`。
+
+自动化回归使用 `verdict` 区分 `pass`、`fail` 和 `inconclusive`。采集缺少指定边沿、记录提前结束、总线上没有解出字节却要求证明零错误时，工具给出原因，并返回 `passed=false`。
+
+**使用本机 sigrok 解码器。** 安装含 libsigrokdecode 的 `sigrok-cli`，将它加入 MCP 进程的 PATH，或在该服务环境中将 `SIGROK_CLI` 设为可执行文件绝对路径。`logic_decoders()` 列出本机实际安装的协议。`logic_decoders(decoder="can")` 返回 CAN 所需信号、参数说明和默认值。例如下面的调用在 CH5 上寻找 1-Wire 复位和 presence 脉冲。
+
+```json
+{"capture_id":"bad","decoder":"onewire_link","pins":{"owr":5},"options":{"overdrive":"no"}}
+```
+
+把以上参数传给 `logic_decode_external`。结果包含注释原文、起止采样点和秒数。解码上层协议可加 `"stack":["onewire_network"]`，顺序由底层向上，上层参数写作 `decoder.option`。外部解码器作为可选依赖单独安装，内置的字段查询、比对、断言均可离线使用。
+
+**识别未知通道。** 先对 `capture_id` 调用 `logic_channel_activity`。周期规则的 PWM 或时钟都可能标为 `clock_like`。对疑似 UART 的通道调用 `logic_uart_baud_candidates`，对照 `measured_bit_ns`、`nearest_standard`、`valid_frames` 和 `preview_hex`。每次最多采集 2048 段完整脉宽，对候选速率试解最多 96 帧。重复字节可能让多个波特率同时通过 8N1 帧校验，此时返回 `ambiguous`，可换一段内容变化较多的记录复核。
+
+## 从抓包解码 Hybrid30K DSP↔ARM 链路
+
+将 DSP TX 和 ARM TX 接到不同的逻辑分析仪通道。对 `logic_capture` 或 `logic_import_sr` 返回的 `capture_id` 分别调用 `logic_decode_link`，以 `rx_channel` 指定各方向的物理通道。例如 DSP TX 接 CH0 时用 `{"capture_id":"实际采集 ID","rx_channel":0}`。也可以直接在命令行分析 `.sr` 文件，命令会导入抓包并返回 JSON。
+
+```sh
+slogic-mcp decode-link "bench.sr" --channel 0
+slogic-mcp decode-link "bench.sr" --channel 1
+```
+
+默认使用 25 Mbaud、8N1，采样率需至少 100 MS/s。波特率可通过 `baud_rate` 或 `--baud-rate` 指定。线路无帧头，工具默认以相邻 UART 字节间至少 4 个空闲位分帧，可通过 `min_idle_bits` 或 `--min-idle-bits` 调整。每帧 128 字节，前 124 字节按 31 个小端 32 位字恢复，逐字以最高字节在前的顺序计算 CBB CRC32，末 4 字节为小端的线上 CRC。
+
+`frame_counts` 统计完整帧的 CRC 结果、短帧、超长帧和含 UART 停止位错误的帧。`crc_pass_rate` 仅以实际完成 CRC 校验的帧为分母，零帧可校验时返回 `null`。抓包从帧中间开始或结束时可能产生短帧。每帧带波形位置和最多 128 字节的十六进制内容，完成校验时还会显示线上与计算出的 CRC。`first_bad_frame` 在输出列表达到 `max_frames` 上限时仍会返回第一处异常。
+
+## 在 PulseView 中查看 AI 标出的异常
+
+协议搜索命中、比对结果中的两侧事件、协议次数断言失败，以及互补 PWM 两路同时为高时，都可返回 `viewer`。比对发现缺失或多余事件时，`first_difference.aligned_viewer` 可打开另一条记录上对应的时间区间。`viewer.arguments` 可直接传给 `logic_view_waveform`。例如查到 I²C NACK 后，默认标记覆盖该字节第一个时钟到第九个应答时钟。需要人工标注时，传入采样点和说明即可。
+
+```json
+{"capture_id":"实际采集 ID","markers":[
+  {"label":"I²C 地址 0x50 未应答","start_sample":1200,"end_sample":1280},
+  {"label":"复位释放","start_sample":800}
+],"launch":false}
+```
+
+打开返回的 `waveform_path`（`.sr`），并将同目录、同名的 `.pvs` 留在旁边。PulseView 会加载原始通道并将视图定位到列表中的第一个标记。区间标记显示起点和终点，第一个区间若位于列表首位，还会显示一对测量游标。采样点从 0 起算，区间包含终点。每次可写入最多 64 个标记，每次导出保存到采集目录下独立的 `view-*` 子目录。将两个文件一起复制到另一台电脑也可以复核。[PulseView 会话说明](https://sigrok.org/doc/pulseview/0.4.2/manual.html)
+
+本机已有 PulseView 时，传 `"launch":true` 可在 **MCP 服务所在电脑** 启动查看器。服务通过 PATH 或环境变量 `PULSEVIEW_BIN`（可执行文件的绝对路径）查找程序，macOS 还会检查常用的 Applications 目录。`launch_status=started` 表示进程已启动。`unavailable` 或 `failed` 时可用返回的路径手动打开。远程或无桌面的服务可使用默认的文件导出方式。
+
+## 选择设备与后台采集
+
+先调用 `logic_status` 获取设备列表，再将返回的 `device_id` 传给 `logic_capabilities` 或 `logic_capture`。也可用唯一的型号、序列号或 USB 端口选择。只连接一台时可以省略；匹配多台时返回 `AMBIGUOUS_DEVICE` 和候选 ID。ATK 的两个型号使用相同 USB 标识，扫描只列系列，查询具体能力时才打开设备识别型号。
+
+| 设备 | 采集与触发 | 通道和阈值 |
+| --- | --- | --- |
+| SLogic16U3 | USB 流式采集，主机软件触发 | 按最高通道编号选档，阈值 0..6 V |
+| ATK-DL16 | 板载缓冲，硬件触发 | 最多 16 路，最高 250 MHz，阈值 −5..5 V |
+| ATK-DL16 Plus | 板载缓冲，硬件触发 | 最多 8 个已选通道时最高 1 GHz，9..16 路最高 500 MHz，阈值 −5..5 V |
+
+两者都按物理通道编号（0..15）采集，支持立即、上升沿、下降沿、高、低及双边沿触发，预触发范围为 0..90%。项目限制单次最多 3200 万个采样点。ATK 速率档位来自其驱动，具体选项见能力查询。
+
+例如，传给 `logic_capture` 的后台采集参数可以是：
+
+```json
+{"device":"atk:usb/1-3","channels":[0,1],"sample_rate_hz":20000000,"duration_ms":10,
+ "trigger":"rising","trigger_channel":0,"pretrigger_percent":20,"background":true}
+```
+
+用实际发现的 ID 替换示例端口。后台调用返回 `capture_id`，`logic_capture_status` 的 `state` 为 `running`、`cancelling`、`cancelled`、`complete` 或 `failed`。只有 `complete` 可用于分析。取消后用同一个 ID 轮询终态。同步调用仍直接返回采集结果。启动后台任务的 MCP 服务须保持运行。
+
+## 离线回放与交换
+
+保存采集 ID 后，可断开设备，按同一 ID 反复调整解码参数、测量或断言。已有 0.1.x 的 SLogic 记录可直接读取。调用 `logic_export_sr(capture_id)` 会在采集目录生成 `waveform.sr`，其中保留启用的物理探头、数字波形和采样率。原始设备、触发和完整性信息保存在自己的采集目录中。
+
+将本地文件路径传给 `logic_import_sr(path)` 可导入 sigrok v2 单设备、纯数字、最多 16 路的 .sr 记录，支持单块及连续编号的分块。导入返回新的 ID，分析结果带 `evidence_source=IMPORTED_SR`。对导入记录执行断言，结论只适用于文件中的波形。
+
+## SLogic16U3 通道与采样率
 
 | 硬件模式 | 可使用的物理通道 | USB3 最高采样率 | Windows 保守上限 |
 | --- | --- | --- | --- |
@@ -76,7 +168,7 @@ Windows 根据官方说明采用半带宽限制，避免请求 Windows 原生 US
 
 ## 源码安装
 
-需要 Python 3.10+、CMake 3.20+、pkg-config、libusb 1.0.24+ 和 GCC/Clang。
+需要 Python 3.10+、CMake 3.20+、pkg-config、libusb 1.0.24+ 和支持 C++17 的 GCC/Clang。
 依赖源码随仓库提供，无需额外拉取 ATK 或 Sipeed 仓库。
 
 先克隆本项目，再按对应系统安装：
@@ -113,6 +205,7 @@ cmake --build build --parallel
 
 ```text
 SUBSYSTEM=="usb", ATTR{idVendor}=="359f", ATTR{idProduct}=="3031", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="ffcc", MODE="0660", TAG+="uaccess"
 ```
 
 规则适用于有本地登录会话的桌面 Linux；无头系统应由管理员按部署用户配置设备权限。
@@ -220,7 +313,7 @@ Windows 需要将上述采样率改为不超过 400 MHz。
 
 ## 数据格式与完整性
 
-每次采集使用独立 ID：
+每次采集使用独立 ID。两种设备均保存每通道位流，SLogic 额外保留 USB 原始数据：
 
 ```text
 <SLOGIC_DATA_DIR>/<capture_id>/
