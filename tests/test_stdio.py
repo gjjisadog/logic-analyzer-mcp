@@ -56,7 +56,9 @@ def test_stdio_end_to_end(fake_backend):
                 survey = await call("logic_channel_activity", wave)
                 assert survey["channels"][0]["clock_like"]
                 assert (await call("logic_uart_baud_candidates", wave))["success"]
-                link = await call("logic_decode_link", {**wave, "baud_rate": 500_000})
+                link = await call("logic_decode_link", {**wave, "rx_channel": 0, "baud_rate": 500_000,
+                                  "frame_bytes": 8, "min_idle_bits": 4, "crc": "crc16-modbus",
+                                  "crc_byte_order": "little"})
                 assert link["success"] and link["crc_checked_count"] == 0
                 query = {**wave, "protocol": "spi", "fields": {"mosi": "0x00"}}
                 assert (await call("logic_search_events", query))["success"]

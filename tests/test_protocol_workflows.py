@@ -76,8 +76,10 @@ def test_hybrid_link_crc_and_sr_cli(record, fake_backend, tmp_path, monkeypatch)
     arm = signal([(good, 1)])
     arm.extend([1] * (len(dsp) - len(arm)))
     cid = record([np.repeat(line, 4) for line in (dsp, arm)], rate=100_000_000)
+    params = {"rx_channel": 0, "frame_bytes": 128, "baud_rate": 25_000_000,
+              "min_idle_bits": 4, "crc": "crc32-cbb", "crc_byte_order": "little"}
 
-    result = api.logic_decode_link(cid, max_frames=1)
+    result = api.logic_decode_link(cid, **params, max_frames=1)
     assert result["success"] and result["evidence_source"] == "IMPORTED_SR"
     assert result["frame_count"] == 6 and result["frames_truncated"]
     assert result["frame_counts"] == {"crc_ok": 2, "crc_mismatch": 1, "short_frame": 1,
@@ -93,21 +95,68 @@ def test_hybrid_link_crc_and_sr_cli(record, fake_backend, tmp_path, monkeypatch)
     assert view["success"]
     wave = api.logic_inspect(**failure["waveform"]["arguments"])
     assert wave["success"] and wave["edges"][0]["sample_index"] == failure["start_sample"]
-    assert api.logic_decode_link(cid, rx_channel=1)["crc_pass_rate"] == 1
+    assert api.logic_decode_link(cid, **{**params, "rx_channel": 1})["crc_pass_rate"] == 1
 
-    cut = api.logic_decode_link(cid, max_samples=100)
+    cut = api.logic_decode_link(cid, **params, max_samples=100)
     assert cut["analysis_truncated"] and cut["frame_counts"]["short_frame"] == 1
     assert cut["crc_pass_rate"] is None
-    assert api.logic_decode_link(cid, baud_rate=26_000_000)["error_code"] == "INVALID_CONFIG"
+    assert api.logic_decode_link(cid, **{**params, "baud_rate": 26_000_000})["error_code"] == "INVALID_CONFIG"
+    assert api.logic_decode_link(cid, **{**params, "frame_bytes": 127})["error_code"] == "INVALID_CONFIG"
 
     monkeypatch.setenv("SLOGIC_DATA_DIR", str(fake_backend.data_dir))
     cli = subprocess.run([sys.executable, "-m", "slogic_mcp", "decode-link", str(tmp_path / "bench.sr"),
-                          "--channel", "1"], capture_output=True, text=True, check=True, timeout=15)
+                          "--channel", "1", "--baud-rate", "25000000", "--frame-bytes", "128",
+                          "--min-idle-bits", "4", "--crc", "crc32-cbb", "--crc-byte-order", "little"],
+                         capture_output=True, text=True, check=True, timeout=15)
     report = json.loads(cli.stdout)
     assert report["rx_channel"] == 1 and report["frame_counts"]["crc_ok"] == 1
 
-    quiet = api.logic_decode_link(record([[1] * 200], rate=100_000_000))
+    quiet = api.logic_decode_link(record([[1] * 200], rate=100_000_000), **params)
     assert quiet["frame_count"] == 0 and quiet["crc_pass_rate"] is None
+
+
+@pytest.mark.parametrize("crc,order,expected", [
+    ("crc16-ccitt-false", "big", "29b1"), ("crc16-modbus", "little", "374b"), ("crc32-ieee", "big", "cbf43926"),
+])
+def test_configurable_link_crc(record, crc, order, expected):
+    frame = b"123456789" + bytes.fromhex(expected)
+    result = api.logic_decode_link(uart(record, frame), rx_channel=0, baud_rate=3_000_000, frame_bytes=len(frame),
+                                   min_idle_bits=4, crc=crc, crc_byte_order=order)
+    assert result["crc_pass_rate"] == 1 and result["frames"][0]["data_hex"] == frame.hex()
+
+
+def test_quick_decode_commands(record, fake_backend, tmp_path, monkeypatch):
+    monkeypatch.setenv("SLOGIC_DATA_DIR", str(fake_backend.data_dir))
+
+    def run(protocol, *options):
+        return subprocess.run([sys.executable, "-m", "slogic_mcp", f"decode-{protocol}", str(tmp_path / "bench.sr"),
+                               *options], capture_output=True, text=True, timeout=15)
+
+    uart(record, [0x55, 0xA6])
+    serial = run("uart", "--channel", "0", "--baud-rate", "3000000", "--max-packets", "1")
+    assert serial.returncode == 0, serial.stderr
+    result = json.loads(serial.stdout)
+    assert result["packets"][0]["data"] == 0x55 and result["packets_truncated"] and result["packet_count"] == 2
+    unspecified = run("link", "--channel", "0")
+    assert unspecified.returncode == 2 and "--frame-bytes" in unspecified.stderr
+
+    i2c(record, False)
+    bus = run("i2c", "--scl", "0", "--sda", "1")
+    assert bus.returncode == 0, bus.stderr
+    address = next(p for p in json.loads(bus.stdout)["packets"] if p["type"] == "ADDRESS")
+    assert address["address"] == 0x50 and address["ack"] is False
+
+    spi(record, times=(100, 160, 220), values=(0x9F, 0xFE, 0x11))
+    bus = run("spi", "--clk", "0", "--mosi", "1", "--miso", "2", "--mode", "1", "--max-samples", "145")
+    assert bus.returncode == 0, bus.stderr
+    result = json.loads(bus.stdout)
+    packet, = result["packets"]
+    assert result["analysis_truncated"] and (packet["mosi"], packet["miso"], packet["start_sample"]) == (0x9F, 0x60, 102)
+
+    monkeypatch.setenv("SIGROK_CLI", "/nonexistent/sigrok-cli")
+    for command, options in (("can", ("--bitrate", "500000")), ("1wire", ())):
+        missing = run(command, "--channel", "0", *options)
+        assert missing.returncode == 1 and json.loads(missing.stdout)["error_code"] == "DECODER_UNAVAILABLE"
 
 
 def test_field_search_following_and_late_waveform_jump(record):

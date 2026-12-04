@@ -53,7 +53,9 @@ async def verify_stdio(executable: Path, data: Path):
             survey = await call("logic_channel_activity", {"capture_id": cid})
             assert survey["channels"][0]["clock_hz"] == 50_000
             assert (await call("logic_uart_baud_candidates", {"capture_id": cid}))["success"]
-            link = await call("logic_decode_link", {"capture_id": cid, "baud_rate": 100_000})
+            link = await call("logic_decode_link", {"capture_id": cid, "rx_channel": 0, "baud_rate": 100_000,
+                              "frame_bytes": 8, "min_idle_bits": 4, "crc": "crc16-modbus",
+                              "crc_byte_order": "little"})
             assert link["success"] and link["crc_checked_count"] == 0
             checked = await call("logic_assert", {"capture_id": cid, "freq_min_hz": 49999, "freq_max_hz": 50001})
             assert checked["passed"] and checked["evidence_source"] == "IMPORTED_SR", checked
@@ -81,6 +83,12 @@ def verify_installed(executable: Path, configs: Path, data: Path):
     dsh = json.loads((configs / "dsh.cordis.yml").read_text(encoding="utf-8"))[0]["insert"][0]["config"]
     assert Path(dsh["command"]).resolve() == executable.resolve() and dsh["args"] == []
     asyncio.run(asyncio.wait_for(verify_stdio(executable, data), timeout=60))
+    cli = subprocess.run([str(executable), "decode-uart", str(data / "offline pulse.sr"), "--channel", "0",
+                          "--baud-rate", "100000", "--max-packets", "1"], capture_output=True, text=True,
+                         encoding="utf-8", check=True, timeout=15,
+                         env={**os.environ, "SLOGIC_DATA_DIR": str(data)})
+    report = json.loads(cli.stdout)
+    assert report["success"] and report["protocol"] == "uart" and report["evidence_source"] == "IMPORTED_SR"
 
 
 def main():

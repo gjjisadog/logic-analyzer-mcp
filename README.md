@@ -46,7 +46,7 @@ Windows 设备仍需 WinUSB 驱动；Linux 可能需要下文中的 udev 权限�
 | `logic_measure_pair` | 两路有效高电平 PWM 的死区及同时为高的重叠 |
 | `logic_measure_three_phase` | 三相 PWM 的频率和占空比对称性 |
 | `logic_decode` | UART 8N1、I2C、SPI 四种模式解码 |
-| `logic_decode_link` | 解码 Hybrid30K DSP↔ARM 的 UART 抓包，逐帧校验 CBB CRC32 并定位异常 |
+| `logic_decode_link` | 按指定帧长、帧间空闲和 CRC 格式检查 UART 抓包，并定位异常 |
 | `logic_assert` | 根据完整采样检查频率、占空比、抖动、无重叠及最小死区 |
 | `logic_search_events` | 按 UART、I²C 或 SPI 字段查找事件，返回时间戳、后续字和原始波形位置 |
 | `logic_compare_captures` | 以首个总线事件或复位边沿对齐两条记录，返回第一处内容或时序差异 |
@@ -87,18 +87,34 @@ Windows 设备仍需 WinUSB 驱动；Linux 可能需要下文中的 udev 权限�
 
 **识别未知通道。** 先对 `capture_id` 调用 `logic_channel_activity`。周期规则的 PWM 或时钟都可能标为 `clock_like`。对疑似 UART 的通道调用 `logic_uart_baud_candidates`，对照 `measured_bit_ns`、`nearest_standard`、`valid_frames` 和 `preview_hex`。每次最多采集 2048 段完整脉宽，对候选速率试解最多 96 帧。重复字节可能让多个波特率同时通过 8N1 帧校验，此时返回 `ambiguous`，可换一段内容变化较多的记录复核。
 
-## 从抓包解码 Hybrid30K DSP↔ARM 链路
+## 快速解码 `.sr` 抓包
 
-将 DSP TX 和 ARM TX 接到不同的逻辑分析仪通道。对 `logic_capture` 或 `logic_import_sr` 返回的 `capture_id` 分别调用 `logic_decode_link`，以 `rx_channel` 指定各方向的物理通道。例如 DSP TX 接 CH0 时用 `{"capture_id":"实际采集 ID","rx_channel":0}`。也可以直接在命令行分析 `.sr` 文件，命令会导入抓包并返回 JSON。
+命令会导入本地抓包并返回 JSON。通道从 0 开始编号，示例中的通道、波特率和 SPI 模式按实际接线与设备设置填写。
 
 ```sh
-slogic-mcp decode-link "bench.sr" --channel 0
-slogic-mcp decode-link "bench.sr" --channel 1
+slogic-mcp decode-uart "uart.sr" --channel 2 --baud-rate 115200
+slogic-mcp decode-i2c "i2c.sr" --scl 0 --sda 1
+slogic-mcp decode-spi "spi.sr" --clk 0 --mosi 1 --miso 2 --cs 3 --mode 0
+slogic-mcp decode-can "can.sr" --channel 0 --bitrate 500000
+slogic-mcp decode-1wire "onewire.sr" --channel 0
 ```
 
-默认使用 25 Mbaud、8N1，采样率需至少 100 MS/s。波特率可通过 `baud_rate` 或 `--baud-rate` 指定。线路无帧头，工具默认以相邻 UART 字节间至少 4 个空闲位分帧，可通过 `min_idle_bits` 或 `--min-idle-bits` 调整。每帧 128 字节，前 124 字节按 31 个小端 32 位字恢复，逐字以最高字节在前的顺序计算 CBB CRC32，末 4 字节为小端的线上 CRC。
+UART 使用 8N1，采样率至少为波特率的 4 倍。I²C 使用 7 位地址。SPI 使用 8 位字、MSB 在前，MISO 和低电平有效的 CS 可按接线选择。三条命令默认分析完整抓包，可用 `--max-samples` 限制采样范围，或用 `--max-packets` 限制显示条数。
 
-`frame_counts` 统计完整帧的 CRC 结果、短帧、超长帧和含 UART 停止位错误的帧。`crc_pass_rate` 仅以实际完成 CRC 校验的帧为分母，零帧可校验时返回 `null`。抓包从帧中间开始或结束时可能产生短帧。每帧带波形位置和最多 128 字节的十六进制内容，完成校验时还会显示线上与计算出的 CRC。`first_bad_frame` 在输出列表达到 `max_frames` 上限时仍会返回第一处异常。
+CAN 和 1-Wire 使用本机的 `sigrok-cli`，通过 PATH 或 `SIGROK_CLI` 查找。CAN 通道接收发器的数字 RX，支持 CAN FD 的解码器可用 `--data-bitrate` 指定数据段速率。1-Wire 可用 `--overdrive` 指定从高速模式开始解码。两条命令可用 `--max-annotations` 限制显示条数。
+
+### 固定长度 UART 帧的 CRC 校验
+
+使用 `decode-link` 或 MCP 的 `logic_decode_link`，显式指定通道、波特率、帧总字节数、最小帧间空闲位数、CRC 算法和线上 CRC 字节顺序。工具按空闲分帧，对末尾 CRC 之前的全部字节计算校验值。
+
+```sh
+slogic-mcp decode-link "link.sr" --channel 2 --baud-rate 115200 \
+  --frame-bytes 8 --min-idle-bits 4 --crc crc16-modbus --crc-byte-order little
+```
+
+支持 `crc16-modbus`、`crc16-ccitt-false`、`crc32-ieee` 和 `crc32-cbb`。CBB 算法把输入还原为小端 32 位字，再按每个字的最高字节到最低字节计算 CRC。
+
+`frame_counts` 统计完整帧的 CRC 结果、短帧、超长帧和含 UART 停止位错误的帧。`crc_pass_rate` 仅以实际完成 CRC 校验的帧为分母，零帧可校验时返回 `null`。抓包从帧中间开始或结束时可能产生短帧。每帧带波形位置和最多 256 字节的十六进制内容，完成校验时还会显示线上与计算出的 CRC。`first_bad_frame` 在输出列表达到 `max_frames` 上限时仍会返回第一处异常。
 
 ## 在 PulseView 中查看 AI 标出的异常
 

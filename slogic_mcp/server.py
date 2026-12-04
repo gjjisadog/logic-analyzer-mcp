@@ -12,7 +12,7 @@ from .analysis import protocol as events
 from .analysis.diagnostics import activity, estimate_baud
 from . import sigrok
 from .analysis.edge import bit_to_samples
-from .analysis.link import DEFAULT_BAUD_RATE, DEFAULT_IDLE_BITS, decode_link
+from .analysis.link import CHECKSUMS, decode_link
 from .analysis.pwm import analyze_pwm
 from .analysis.three_phase import analyze_three_phase
 from .backend import MAX_SAMPLES, Backend, LogicError, atk_capabilities, capabilities, require
@@ -241,21 +241,28 @@ def logic_decode(capture_id: str, protocol: str = "uart", rx_channel: int = 0,
 
 @server.tool()
 @result_errors
-def logic_decode_link(capture_id: str, rx_channel: int = 0, baud_rate: int = DEFAULT_BAUD_RATE,
-                      min_idle_bits: int = DEFAULT_IDLE_BITS, max_samples: int | None = None,
-                      max_frames: int = 50) -> dict:
-    """Decode one direction of the Hybrid30K DSP/ARM link (UART 8N1, 128-byte CBB CRC32 frames).
-    Split bursts by min_idle_bits of idle between characters. Short bursts may cross a capture
-    boundary. CRC is checked only for 128-byte bursts with valid UART framing. Returns counts,
-    the first bad burst and up to max_frames rows with waveform and PulseView coordinates.
-    Use a capture_id from logic_capture or logic_import_sr and run once per physical TX channel.
+def logic_decode_link(capture_id: str, rx_channel: int, baud_rate: int, frame_bytes: int,
+                      min_idle_bits: int, crc: str, crc_byte_order: str,
+                      max_samples: int | None = None, max_frames: int = 50) -> dict:
+    """Check a fixed-length UART 8N1 frame format. frame_bytes includes the trailing CRC.
+    The CRC covers the preceding bytes. Choose crc16-ccitt-false, crc16-modbus, crc32-ieee,
+    or crc32-cbb and specify the on-wire crc_byte_order (little or big). Separate frames
+    by min_idle_bits of idle between characters. Short bursts may cross capture boundaries.
+    Returns counts, the first bad burst and up to max_frames rows with waveform coordinates.
     """
+    require(isinstance(crc, str) and crc in CHECKSUMS, f"crc must be one of: {', '.join(CHECKSUMS)}")
+    crc_size, _ = CHECKSUMS[crc]
+    require(type(frame_bytes) is int and crc_size < frame_bytes <= 4096,
+            f"frame_bytes must be {crc_size + 1}..4096 including the CRC")
+    require(crc != "crc32-cbb" or frame_bytes % 4 == 0, "CBB CRC32 requires complete 32-bit words")
+    require(crc_byte_order in ("little", "big"), "crc_byte_order must be little or big")
     require(type(min_idle_bits) is int and 1 <= min_idle_bits <= 1000, "min_idle_bits must be 1..1000")
     require(type(max_frames) is int and 1 <= max_frames <= 1000, "max_frames must be 1..1000")
     trace = events.open_trace(_load, capture_id, "uart", {"rx_channel": rx_channel, "baud_rate": baud_rate},
                               max_samples)
     return {**trace.context, "rx_channel": rx_channel, "baud_rate": baud_rate, "min_idle_bits": min_idle_bits,
-            **decode_link(trace, baud_rate, min_idle_bits, max_frames)}
+            "frame_bytes": frame_bytes, "crc": crc, "crc_byte_order": crc_byte_order,
+            **decode_link(trace, baud_rate, frame_bytes, min_idle_bits, crc, crc_byte_order, max_frames)}
 
 
 @server.tool()

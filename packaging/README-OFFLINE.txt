@@ -24,7 +24,7 @@ Set PULSEVIEW_BIN in the MCP environment if the executable is outside PATH.
 Protocol workflows accept hardware capture IDs and imported .sr recordings.
 Use logic_search_events, logic_compare_captures and logic_assert_events for UART/I2C/SPI.
 Use logic_channel_activity and logic_uart_baud_candidates to inspect unknown signals.
-Use logic_decode_link for Hybrid30K UART frame decoding and CBB CRC32 checks.
+Use logic_decode_link for fixed-length UART frames with a configurable trailing CRC.
 For additional protocol decoders, install sigrok-cli with libsigrokdecode and set SIGROK_CLI
 to its absolute executable path in the MCP service environment. Query logic_decoders for pins
 and options, then run logic_decode_external on a capture ID.
@@ -32,7 +32,12 @@ and options, then run logic_decode_external on a capture ID.
 Command-line examples:
   slogic-mcp --version
   slogic-mcp status
-  slogic-mcp decode-link "capture.sr" --channel 0
+  slogic-mcp decode-uart "capture.sr" --channel 0 --baud-rate 115200
+  slogic-mcp decode-i2c "capture.sr" --scl 0 --sda 1
+  slogic-mcp decode-spi "capture.sr" --clk 0 --mosi 1 --mode 0
+  slogic-mcp decode-can "capture.sr" --channel 0 --bitrate 500000   (requires sigrok-cli)
+  slogic-mcp decode-1wire "capture.sr" --channel 0                (requires sigrok-cli)
+  slogic-mcp decode-link --help
   slogic-mcp config --client codex
   slogic-mcp config --client dsh --output slogic.cordis.yml
   slogic-mcp                 (starts MCP stdio; waiting for input is normal)
