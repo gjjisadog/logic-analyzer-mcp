@@ -110,7 +110,7 @@ def _decode(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Sipeed / ALIENTEK logic analyzer MCP server (stdio by default)")
+    parser = argparse.ArgumentParser(description="Multi-brand logic analyzer MCP server (stdio by default)")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="action")
     sub.add_parser("status", help="Print live device status as JSON")

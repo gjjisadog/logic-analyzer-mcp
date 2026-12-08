@@ -6,10 +6,10 @@
 #endif
 [Setup]
 AppId={{D81FB2DA-334B-420C-85FC-79215069EB17}
-AppName=SLogic16U3 MCP
+AppName=Logic Analyzer MCP
 AppVersion={#AppVersion}
 AppPublisher=gjjisadog
-AppPublisherURL=https://github.com/gjjisadog/slogic-mcp
+AppPublisherURL=https://github.com/gjjisadog/logic-analyzer-mcp
 DefaultDirName={localappdata}\SLogic16U3MCP
 DefaultGroupName=SLogic16U3 MCP
 PrivilegesRequired=lowest

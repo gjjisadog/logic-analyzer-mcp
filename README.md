@@ -1,12 +1,12 @@
-# SLogic MCP 多品牌逻辑分析仪
+# Logic Analyzer MCP 多品牌逻辑分析仪
 
-同一个 MCP 服务支持 **Sipeed SLogic16U3** 和 **正点原子 ATK-DL16 / DL16 Plus**。通过 USB 无界面采集，使用同一套工具进行 PWM、互补死区、三相分析及 UART/I²C/SPI 解码。支持 Codex、Claude、Cursor 和 DeepSeek Harness（DSH），已有客户端配置可继续使用。
+同一个 MCP 服务支持 **Sipeed SLogic16U3**、**正点原子 ATK-DL16 / DL16 Plus** 和 **DreamSourceLab DSLogic U2Pro16**。通过 USB 无界面采集，使用同一套工具进行 PWM、互补死区、三相分析及 UART/I²C/SPI 解码。支持 Codex、Claude、Cursor 和 DeepSeek Harness（DSH），已有客户端配置可继续使用。
 
-源码版本为 `0.4.0`。已发布的 `0.1.x` 安装包只包含 SLogic16U3 后端。两品牌的实机采样、最高带宽、阈值精度与断开恢复需要在台架上验证。
+`v0.5.0` 加入 DSLogic U2Pro16 支持，继续使用 `slogic-mcp` 命令和已有 MCP 配置。实机采样、最高带宽、阈值精度与断开恢复需要在台架上验证。
 
 ## 编译安装包
 
-从 [GitHub Releases](https://github.com/gjjisadog/slogic-mcp/releases/latest) 下载对应平台文件，
+从 [GitHub Releases](https://github.com/gjjisadog/logic-analyzer-mcp/releases/latest) 下载对应平台文件，
 无需安装 Python、pip、CMake 或其他编译工具。
 
 | 平台 | 文件 | 安装方式 |
@@ -140,8 +140,9 @@ slogic-mcp decode-link "link.sr" --channel 2 --baud-rate 115200 \
 | SLogic16U3 | USB 流式采集，主机软件触发 | 按最高通道编号选档，阈值 0..6 V |
 | ATK-DL16 | 板载缓冲，硬件触发 | 最多 16 路，最高 250 MHz，阈值 −5..5 V |
 | ATK-DL16 Plus | 板载缓冲，硬件触发 | 最多 8 个已选通道时最高 1 GHz，9..16 路最高 500 MHz，阈值 −5..5 V |
+| DSLogic U2Pro16 | USB 2.0 High-Speed，板载缓冲，硬件触发 | CH0..CH7 最高 1 GS/s，使用 CH8..CH15 时最高 500 MS/s，阈值 0..5 V |
 
-两者都按物理通道编号（0..15）采集，支持立即、上升沿、下降沿、高、低及双边沿触发，预触发范围为 0..90%。项目限制单次最多 3200 万个采样点。ATK 速率档位来自其驱动，具体选项见能力查询。
+设备均按物理通道编号（0..15）采集，支持立即、上升沿、下降沿、高、低及双边沿触发，预触发范围为 0..90%。项目限制单次最多 3200 万个采样点，具体档位见能力查询。DSLogic 由 `logic_status` 识别为 `dslogic`，可用型号 `DSLogic U2Pro16` 或返回的 `device_id` 选择。板载采样按硬件块对齐后裁成请求的长度，触发采集按实际触发位置保留指定的前置样本。
 
 例如，传给 `logic_capture` 的后台采集参数可以是：
 
@@ -182,22 +183,28 @@ Windows 根据官方说明采用半带宽限制，避免请求 Windows 原生 US
 单次上限 **3200 万采样点**，防止无界采集占满内存和磁盘；采集点数按时长向上取整。
 `timeout_ms` 覆盖软件触发等待及数据采集，必须长于采样时长，范围 `100..300000`。
 
+## 增加硬件型号
+
+`slogic_mcp/devices.py` 声明驱动及型号能力，包括物理通道范围或启用通道数、采样率、阈值和触发。`backend.py` 使用这些配置处理设备选择、采集任务、数据校验和归档。现有驱动新增型号时，在型号目录声明能力，再让对应的原生适配器识别该型号。
+
+原生 CLI 在 `native/main.c` 统一处理 USB 枚举、端口选择和参数解析。新增采集协议时，实现 `native/driver.h` 中的驱动接口，并在原生驱动表和 Python 驱动目录中注册。驱动负责硬件参数和数据传输，分析工具统一读取每通道位流，也能直接分析历史抓包。
+
 ## 源码安装
 
-需要 Python 3.10+、CMake 3.20+、pkg-config、libusb 1.0.24+ 和支持 C++17 的 GCC/Clang。
-依赖源码随仓库提供，无需额外拉取 ATK 或 Sipeed 仓库。
+需要 Python 3.10+、CMake 3.20+、pkg-config、libusb 1.0.24+、GLib 2、zlib 和支持 C++17 的 GCC/Clang。
+Sipeed、ATK 和 DSView 驱动源码随仓库提供。DSLogic 采集时，`dslogic-res` 固件目录应与 `slogic-cli` 放在一起，原生构建和安装包会带上该目录。
 
 先克隆本项目，再按对应系统安装：
 
 ```bash
-git clone https://github.com/gjjisadog/slogic-mcp.git
-cd slogic-mcp
+git clone https://github.com/gjjisadog/logic-analyzer-mcp.git
+cd logic-analyzer-mcp
 ```
 
 ### macOS
 
 ```bash
-brew install cmake pkg-config libusb
+brew install cmake pkg-config libusb glib
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[test]'
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -208,7 +215,7 @@ cmake --build build --parallel
 ### Linux（Debian/Ubuntu）
 
 ```bash
-sudo apt install build-essential cmake pkg-config libusb-1.0-0-dev python3-venv
+sudo apt install build-essential cmake pkg-config libusb-1.0-0-dev libglib2.0-dev zlib1g-dev python3-venv
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[test]'
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -222,6 +229,7 @@ cmake --build build --parallel
 ```text
 SUBSYSTEM=="usb", ATTR{idVendor}=="359f", ATTR{idProduct}=="3031", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="ffcc", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2a0e", ATTR{idProduct}=="002d", MODE="0660", TAG+="uaccess"
 ```
 
 规则适用于有本地登录会话的桌面 Linux；无头系统应由管理员按部署用户配置设备权限。

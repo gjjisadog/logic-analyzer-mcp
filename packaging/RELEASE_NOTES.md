@@ -1,16 +1,11 @@
-本版本提供 支持 SLogic16U3、ATK-DL16 和 DL16 Plus 的 MCP 编译安装包，内置 Python、分析依赖、原生采集程序及 USB 运行库，无需另装 Python 或编译环境。
+Logic Analyzer MCP v0.5.0 支持 Sipeed SLogic16U3、正点原子 ATK-DL16 / DL16 Plus 和 DreamSourceLab DSLogic U2Pro16。
 
-- Windows x64：Setup.exe 安装程序，以及带 install.cmd 的 ZIP 便携离线包。
-- Linux x64、macOS arm64 / Intel x64：解压后运行 install.sh。
-- 安装后在 configs/ 生成 Codex、Claude、Cursor 和 DSH 配置，供接入对应客户端；保留现有客户端配置。
-- 独立可执行程序生成的 MCP 配置直接启动自身，不再附加 Python 模块参数。
-- 新增按型号、序列号或端口选机，后台采集状态与取消，以及 .sr 导入导出。两种品牌共享测量和完整采样断言。
-- 新增协议字段搜索与波形定位、双记录比对、复位窗口断言、通道活动概览和 UART 波特率候选。可通过本机 sigrok-cli 查询和运行其他协议解码器。
-- 新增从 `.sr` 抓包快速解码 UART、I²C、SPI、CAN 和 1-Wire 的命令。固定长度 UART 帧可按指定帧长、字节序和算法校验 CRC。CAN 和 1-Wire 需要本机 `sigrok-cli`。
+- 新增 DSLogic U2Pro16 的 USB 发现、板载缓冲采集、硬件触发及预触发。CH0–CH7 可配置最高 1 GS/s，使用 CH8–CH15 时最高 500 MS/s。DSLogic 固件随包提供。
+- 型号目录统一声明通道、采样率、阈值和触发能力。原生驱动负责 USB 识别及采集，各型号共享任务管理、样本校验、归档和分析。
+- 仓库更名为 `gjjisadog/logic-analyzer-mcp`。升级后继续使用 `slogic-mcp` 命令、已有 MCP 配置和历史采集记录。
 
-- 波形搜索命中、采集差异和协议断言可以导出到 PulseView，打开同名 .sr/.pvs 即可查看时刻、区间和游标。
+Windows x64 提供 Setup.exe 和 ZIP 便携包。Linux x64、macOS Apple Silicon 和 Intel 提供可离线安装的 `.tar.gz`。各包内置 Python、分析依赖、原生采集程序和 USB 运行库。`configs/` 包含 Codex、Claude、Cursor 和 DSH 配置。
 
-SHA256SUMS.txt 提供所有安装包的校验值。对应源码提交和依赖版本见包内 manifest.json，许可证在 licenses/。
+`SHA256SUMS.txt` 提供安装包校验值。对应源码提交和依赖版本见包内 `manifest.json`。
 
-Linux 包基于 Ubuntu 22.04 构建。macOS 包未经过 Apple 公证；如被系统拦截，请在“系统设置 → 隐私与安全性”中批准运行。
-Windows 设备仍需 WinUSB 驱动，安装包不会自动更换驱动。构建环境没有连接分析仪，实机采集及最高带宽仍待验证。
+Windows 设备需使用 WinUSB 驱动。Linux 包基于 Ubuntu 22.04 构建。macOS 包使用 ad-hoc 签名，遇到系统拦截时可在“系统设置 → 隐私与安全性”中批准运行。DSLogic 的实机采集、触发位置和最高带宽待台架验证。

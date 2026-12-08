@@ -16,12 +16,10 @@ from pathlib import Path
 
 import numpy as np
 
+from .devices import (DEFAULT_BACKEND, DEFAULT_MODEL, DRIVERS, MAX_SAMPLES, TRIGGERS,
+                      capabilities, capability_profiles, physical_range)
+
 ROOT = Path(__file__).resolve().parent.parent
-MAX_SAMPLES = 32_000_000
-SAMPLE_RATES = (5, 8, 10, 16, 20, 25, 32, 40, 50, 80, 100, 160, 200, 400, 800)
-SAMPLE_RATES = tuple(rate * 1_000_000 for rate in SAMPLE_RATES)
-ATK_RATES = tuple(mhz * 1_000_000 for mhz in (1, 2, 4, 5, 10, 20, 25, 40, 50, 100, 200, 250, 500, 1000))
-TRIGGERS = ("none", "rising", "falling", "high", "low", "edge")
 
 
 class LogicError(Exception):
@@ -42,38 +40,6 @@ def validate_channels(channels: list[int]) -> int:
             "Channel numbers must be integers from 0 to 15")
     require(len(set(channels)) == len(channels), "Duplicate channels are not allowed")
     return next(mode for mode in (4, 8, 16) if max(channels) < mode)
-
-
-def capabilities() -> dict:
-    windows = sys.platform == "win32"
-    return {
-        "model": "SLogic16U3", "backend": "slogic", "channels": 16, "mode": "stream",
-        "trigger_implementation": "software",
-        "threshold_range_v": [0.0, 6.0], "threshold_step_v": 0.1,
-        "max_capture_samples": MAX_SAMPLES, "trigger_types": list(TRIGGERS),
-        "channel_modes": [
-            {"channels": mode, "channel_range": [0, mode - 1],
-             "max_sample_rate_hz": cap,
-             "sample_rates_hz": [r for r in SAMPLE_RATES if r <= cap]}
-            for mode, cap in ((4, 400_000_000 if windows else 800_000_000),
-                              (8, 200_000_000 if windows else 400_000_000),
-                              (16, 100_000_000 if windows else 200_000_000))],
-        "note": "Channel mode follows the HIGHEST channel index, not list length. "
-                "These ceilings require USB3; logic_status reports actual link limits. "
-                "Windows uses conservative half-bandwidth limits. Triggering is software based.",
-    }
-
-
-def atk_capabilities(model: str) -> dict:
-    plus = model == "ATK-DL16 Plus"
-    limits = [(8, 1000), (16, 500)] if plus else [(16, 250)]
-    return {"backend": "atk", "model": model, "channels": 16, "mode": "buffer",
-            "trigger_implementation": "hardware", "trigger_types": list(TRIGGERS),
-            "threshold_range_v": [-5.0, 5.0], "threshold_step_v": 0.1,
-            "max_capture_samples": MAX_SAMPLES,
-            "channel_modes": [{"max_enabled_channels": n, "max_sample_rate_hz": mhz * 1_000_000,
-                               "sample_rates_hz": [r for r in ATK_RATES if r <= mhz * 1_000_000]}
-                              for n, mhz in limits]}
 
 
 def check_id(capture_id: str):
@@ -130,7 +96,7 @@ class Backend:
                 # Win32 launches cwd as Unicode; relative ASCII names also work in C fopen().
                 index = command.index("--out") + 1
                 output = Path(command[index])
-                if args[0] == "atk-capture":
+                if output.is_dir():
                     cwd, command[index] = output, "."
                 else:
                     cwd, command[index] = output.parent, output.name
@@ -198,19 +164,21 @@ class Backend:
         result = self.run(["status"])
         devices = result.get("devices")
         if not isinstance(devices, list) or not all(isinstance(d, dict) and
-                isinstance(d.get("port"), str) and d.get("backend", "slogic") in ("slogic", "atk") for d in devices):
+                isinstance(d.get("port"), str) and d.get("backend", DEFAULT_BACKEND) in tuple(DRIVERS)
+                and isinstance(d.get("model", DEFAULT_MODEL), str) for d in devices):
             raise LogicError("CLI_INVALID_OUTPUT", "Missing USB device list")
         for d in devices:
-            brand = d.setdefault("backend", "slogic")  # Also accepts the original SLogic CLI.
-            d.setdefault("model", "SLogic16U3")
+            brand = d.setdefault("backend", DEFAULT_BACKEND)
+            driver = DRIVERS[brand]
+            d.setdefault("model", next(iter(driver.models)))
             d["device_id"] = f"{brand}:{d['port']}" if d.get("port") else None
-            d["trigger_implementation"] = "hardware" if brand == "atk" else "software"
+            d["trigger_implementation"] = driver.trigger_implementation
         profiles = capabilities()
-        if any(d["backend"] == "atk" for d in devices):
+        if any((d["backend"], d["model"]) != (DEFAULT_BACKEND, DEFAULT_MODEL) for d in devices):
             models = {d["model"] for d in devices}
             result["model"] = next(iter(models)) if len(models) == 1 else None
-            profiles = {"profiles": [capabilities(), atk_capabilities("ATK-DL16"), atk_capabilities("ATK-DL16 Plus")]}
-        return {**result, "capabilities": profiles, "supported_backends": ["slogic", "atk"]}
+            profiles = {"profiles": capability_profiles()}
+        return {**result, "capabilities": profiles, "supported_backends": list(DRIVERS)}
 
     def select(self, device: str | None, devices: list[dict]) -> dict:
         if device is None:
@@ -218,9 +186,10 @@ class Backend:
         else:
             matches = []
             for d in devices:
+                driver = DRIVERS[d["backend"]]
                 if device in (d["device_id"], d["port"], d.get("serial"), d["model"]):
                     matches.append(d)
-                elif device in ("ATK-DL16", "ATK-DL16 Plus") and d["backend"] == "atk":
+                elif driver.probe_command and device in driver.models:
                     if self.device_caps(d)["model"] == device:
                         matches.append(d)
         if not matches:
@@ -233,22 +202,23 @@ class Backend:
         return matches[0]
 
     def device_caps(self, selected: dict) -> dict:
-        if selected["backend"] == "atk":
-            info = self.run(["atk-info", "--device", selected["port"]])
-            if info.get("model") not in ("ATK-DL16", "ATK-DL16 Plus"):
-                raise LogicError("CLI_INVALID_OUTPUT", "Unrecognized ATK model")
-            caps = {**atk_capabilities(info["model"]), "usb_link": info.get("usb_link")}
-        else:
-            caps = capabilities()
-            if selected.get("channel_modes"):
-                caps["channel_modes"] = selected["channel_modes"]
-        return {**selected, **caps}
+        brand = selected["backend"]
+        driver = DRIVERS[brand]
+        info = self.run([driver.probe_command, "--device", selected["port"]]) if driver.probe_command else selected
+        name = info.get("model")
+        if not isinstance(name, str) or name not in driver.models:
+            raise LogicError("CLI_INVALID_OUTPUT", f"Unrecognized {brand} model")
+        caps = driver.capabilities(brand, name)
+        if info.get("channel_modes"):
+            caps["channel_modes"] = info["channel_modes"]
+        return {**selected, **caps, "usb_link": info.get("usb_link", selected.get("usb_link"))}
 
     def capture(self, channels: list[int], sample_rate_hz: int, duration_ms: float,
                 threshold_v: float, trigger: str, trigger_channel: int, pretrigger_percent: int,
                 timeout_ms: int, device: str | None, background: bool = False) -> dict:
         mode = validate_channels(channels)
-        require(type(sample_rate_hz) is int and sample_rate_hz in (*SAMPLE_RATES, *ATK_RATES),
+        require(type(sample_rate_hz) is int and any(sample_rate_hz in model.rates
+                for driver in DRIVERS.values() for model in driver.models.values()),
                 "Unsupported sample rate; consult logic_capabilities for the selected device")
         require(isinstance(duration_ms, (float, int)) and not isinstance(duration_ms, bool)
                 and math.isfinite(duration_ms) and 0 < duration_ms <= 300_000,
@@ -256,10 +226,7 @@ class Backend:
         count = math.ceil(sample_rate_hz * duration_ms / 1000)
         require(1 <= count <= MAX_SAMPLES, f"Capture must contain 1..{MAX_SAMPLES} samples; reduce duration or rate")
         require(isinstance(threshold_v, (float, int)) and not isinstance(threshold_v, bool)
-                and math.isfinite(threshold_v) and -5 <= threshold_v <= 6,
-                "threshold_v must be finite and within the device range")
-        require(abs(threshold_v * 10 - round(threshold_v * 10)) < 1e-7,
-                "threshold_v must use 0.1 V steps")
+                and math.isfinite(threshold_v), "threshold_v must be finite")
         require(trigger in TRIGGERS, f"trigger must be one of {TRIGGERS}")
         require(type(trigger_channel) is int and 0 <= trigger_channel <= 15,
                 "trigger_channel must be an integer from 0 to 15")
@@ -277,20 +244,27 @@ class Backend:
         # Old callers without hardware still get offline SLogic configuration diagnostics.
         target = self.select(device, devices) if devices or device else None
         caps = self.device_caps(target) if target else capabilities()
-        atk = caps["backend"] == "atk"
+        brand = caps["backend"]
+        driver = DRIVERS[brand]
+        model = driver.models[caps["model"]]
         low, high = caps["threshold_range_v"]
         require(low <= threshold_v <= high, f"{caps['model']} threshold must be within {low}..{high} V")
-        if atk:
-            profile = next(p for p in caps["channel_modes"] if len(channels) <= p["max_enabled_channels"])
-        else:
-            profile = next(p for p in caps["channel_modes"] if p["channels"] == mode)
+        step = caps["threshold_step_v"]
+        step_index = (threshold_v - low) / step
+        require(abs(step_index - round(step_index)) < 1e-7, f"threshold_v must use {step:g} V steps")
+        require(trigger in caps["trigger_types"], f"{caps['model']} does not support the {trigger} trigger")
+        profile = model.select_profile(caps["channel_modes"], channels)
+        require(profile is not None, f"{caps['model']} does not support the selected channels")
         cap = profile["max_sample_rate_hz"]
         if sample_rate_hz not in profile["sample_rates_hz"]:
             candidates = [p for p in caps["channel_modes"] if sample_rate_hz in p["sample_rates_hz"]]
             suggestion = "Lower sample_rate_hz to a listed rate"
             if candidates:
-                suggestion = (f"Select at most {candidates[-1]['max_enabled_channels']} channels"
-                              if atk else f"Use only CH0..CH{candidates[-1]['channels'] - 1} at this rate")
+                if model.by_enabled_count:
+                    suggestion = f"Select at most {candidates[-1]['max_enabled_channels']} channels"
+                else:
+                    first, last = physical_range(candidates[-1])
+                    suggestion = f"Use only CH{first}..CH{last} at this rate"
             raise LogicError("BANDWIDTH_EXCEEDED" if sample_rate_hz > cap else "INVALID_CONFIG",
                              f"{caps['model']} does not support this rate with the selected channels",
                              suggested_action=suggestion, channel_mode=mode, max_sample_rate_hz=cap,
@@ -300,14 +274,14 @@ class Backend:
         capture_id = uuid.uuid4().hex
         folder = self.data_dir / capture_id
         folder.mkdir(parents=True)
-        raw_path = folder / "samples.raw"
-        args = ["atk-capture" if atk else "capture", "--channels",
-                str(sum(1 << ch for ch in channels) if atk else mode),
+        channel_arg = profile["channels"] if driver.sample_words else sum(1 << ch for ch in channels)
+        output = folder / "samples.raw" if driver.sample_words else folder
+        args = [driver.capture_command, "--channels", str(channel_arg),
                 "--sample-rate", str(sample_rate_hz), "--samples", str(count),
                 "--threshold", str(threshold_v), "--trigger", trigger,
                 "--trigger-channel", str(trigger_channel if trigger != "none" else 0),
                 "--pretrigger-percent", str(pretrigger_percent), "--timeout-ms", str(timeout_ms),
-                "--out", str(folder if atk else raw_path), "--device", target["port"]]
+                "--out", str(output), "--device", target["port"]]
         metadata = {"backend": caps["backend"], "model": caps["model"], "device_id": target["device_id"],
                     "device_serial": target.get("serial"), "usb_link": caps.get("usb_link"),
                     "mode": caps["mode"], "trigger": trigger,
@@ -319,7 +293,7 @@ class Backend:
         if background:
             args += ["--cancel-file", str(folder / "cancel.request")]
         def acquire(cancel=None):
-            return self._acquire(folder, args, metadata, count, sample_rate_hz, mode, timeout_ms, cancel)
+            return self._acquire(folder, args, metadata, count, sample_rate_hz, channel_arg, timeout_ms, cancel)
 
         if not background:
             return acquire()
@@ -367,16 +341,16 @@ class Backend:
                 event.set()
             return {"capture_id": capture_id, "state": "cancelling" if event.is_set() else "running"}
 
-    def _acquire(self, folder, args, metadata, count, sample_rate_hz, mode, timeout_ms, cancel):
+    def _acquire(self, folder, args, metadata, count, sample_rate_hz, channel_arg, timeout_ms, cancel):
         capture_id = folder.name
-        atk = metadata["backend"] == "atk"
+        driver = DRIVERS[metadata["backend"]]
         channels = metadata["channels"]
         raw_path = folder / "samples.raw"
         try:
             result = self.run(args, timeout=timeout_ms / 1000 + 20, cancel=cancel)
             expected = {"sample_rate_hz": sample_rate_hz, "requested_samples": count, "actual_samples": count}
-            if not atk:
-                expected.update(channel_mode=mode, unitsize=1 if mode <= 8 else 2)
+            if driver.sample_words:
+                expected.update(channel_mode=channel_arg, unitsize=1 if channel_arg <= 8 else 2)
             for key, value in expected.items():
                 if type(result.get(key)) is not int or result[key] != value:
                     raise LogicError("CAPTURE_CONTRACT_ERROR", f"Driver returned unexpected {key}")
@@ -384,12 +358,12 @@ class Backend:
                 raise LogicError("CAPTURE_INCOMPLETE", "Driver did not confirm a complete hardware capture")
             if metadata["trigger"] != "none" and result.get("triggered") is not True:
                 raise LogicError("CAPTURE_INCOMPLETE", "Driver did not confirm the requested trigger")
-            if atk and result.get("model") != metadata["model"]:
-                raise LogicError("CAPTURE_CONTRACT_ERROR", "ATK model changed after capability probe")
-            if not atk:
+            if result.get("model", metadata["model"] if driver.sample_words else None) != metadata["model"]:
+                raise LogicError("CAPTURE_CONTRACT_ERROR", "Analyzer model changed after capability probe")
+            if driver.sample_words:
                 if not raw_path.is_file() or raw_path.stat().st_size != count * result["unitsize"]:
                     raise LogicError("CAPTURE_INCOMPLETE", "Raw file length differs from the requested count")
-                values = np.memmap(raw_path, mode="r", dtype="u1" if mode <= 8 else "<u2")
+                values = np.memmap(raw_path, mode="r", dtype="u1" if channel_arg <= 8 else "<u2")
                 for ch in channels:
                     packed = np.packbits(((values >> ch) & 1).astype(np.uint8), bitorder="little")
                     (folder / f"ch{ch:02d}.bits").write_bytes(packed.tobytes())
@@ -432,12 +406,11 @@ class Backend:
                 raise ValueError("Invalid capture metadata version or ID")
             if meta.get("success") is not True or meta.get("data_integrity") != "COMPLETE":
                 raise ValueError("Capture is incomplete")
-            brand = meta.get("backend") if meta["schema_version"] == 2 else "slogic"
-            if brand not in ("slogic", "atk", "sr"):
+            brand = meta.get("backend") if meta["schema_version"] == 2 else DEFAULT_BACKEND
+            driver = DRIVERS.get(brand)
+            if driver is None and brand != "sr":
                 raise ValueError("Unsupported capture backend")
-            source, acquisition = {"slogic": ("HARDWARE_CAPTURE", "stream"),
-                                   "atk": ("HARDWARE_CAPTURE", "buffer"),
-                                   "sr": ("IMPORTED_SR", "replay")}[brand]
+            source, acquisition = ("HARDWARE_CAPTURE", driver.mode) if driver else ("IMPORTED_SR", "replay")
             if meta.get("evidence_source") != source or meta.get("mode") != acquisition:
                 raise ValueError("Capture provenance or mode is unsupported")
             count = meta.get("actual_samples")
@@ -446,11 +419,16 @@ class Backend:
             rate = meta.get("sample_rate_hz")
             if type(rate) is not int or not 1 <= rate <= 10_000_000_000:
                 raise ValueError("Invalid sample rate")
-            mode = validate_channels(meta.get("channels"))
-            if brand == "slogic" and (meta.get("channel_mode") != mode or rate not in SAMPLE_RATES):
-                raise ValueError("Invalid SLogic channel mode or sample rate")
-            if brand == "atk" and rate not in ATK_RATES:
-                raise ValueError("Invalid ATK sample rate")
+            channels = meta.get("channels")
+            validate_channels(channels)
+            if driver:
+                name = meta.get("model", DEFAULT_MODEL if brand == DEFAULT_BACKEND else None)
+                model = driver.models.get(name)
+                profile = model.select_profile(model.profiles(portable=True), channels) if model else None
+                if profile is None or rate not in profile["sample_rates_hz"]:
+                    raise ValueError("Invalid capture model, sample rate or channels")
+                if driver.sample_words and meta.get("channel_mode") != profile["channels"]:
+                    raise ValueError("Invalid capture channel mode")
             return meta
         except (OSError, ValueError, TypeError, LogicError) as exc:
             raise LogicError("ARTIFACT_INVALID", str(exc)) from exc

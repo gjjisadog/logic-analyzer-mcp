@@ -1,4 +1,4 @@
-SLogic MCP (SLogic16U3, ATK-DL16 and DL16 Plus) — compiled offline package
+Logic Analyzer MCP (SLogic16U3, ATK-DL16, DL16 Plus and DSLogic U2Pro16) — compiled offline package
 
 Python, analysis dependencies, native capture CLI and USB runtime libraries are included.
 No Python installation, package downloads or compiler are needed on the target computer.
@@ -46,6 +46,7 @@ Windows requires the analyzer's WinUSB driver; the installer does not replace dr
 Linux USB permissions: install the following udev rule as an administrator if needed:
   SUBSYSTEM=="usb", ATTR{idVendor}=="359f", ATTR{idProduct}=="3031", MODE="0660", TAG+="uaccess"
   SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="ffcc", MODE="0660", TAG+="uaccess"
+  SUBSYSTEM=="usb", ATTR{idVendor}=="2a0e", ATTR{idProduct}=="002d", MODE="0660", TAG+="uaccess"
 Reload udev rules and reconnect the device. Headless deployments need suitable group permissions.
 macOS packages have an ad-hoc signature, not Apple notarization. If macOS blocks downloaded
 executables, approve the application in System Settings > Privacy & Security.

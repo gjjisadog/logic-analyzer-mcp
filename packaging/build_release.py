@@ -42,13 +42,21 @@ def copy_licenses(destination: Path):
     if sys.platform == "darwin":
         prefix = subprocess.check_output(["brew", "--prefix", "libusb"], text=True).strip()
         shutil.copy2(Path(prefix) / "COPYING", destination / "libusb-COPYING")
+        for formula, names in (("glib", ("LGPL-2.1-or-later.txt", "COPYING")),
+                               ("pcre2", ("LICENCE.md", "LICENCE", "COPYING")),
+                               ("gettext", ("COPYING", "COPYING.LIB"))):
+            prefix = Path(subprocess.check_output(["brew", "--prefix", formula], text=True).strip())
+            for name in names:
+                if (prefix / name).is_file():
+                    shutil.copy2(prefix / name, destination / f"{formula}-{name}")
     elif sys.platform == "win32":
         base = Path(os.environ.get("SLOGIC_MINGW_BIN", "C:/msys64/ucrt64/bin")).parent / "share" / "licenses"
-        for name in ("libusb", "winpthreads", "gcc-libs"):
+        for name in ("libusb", "winpthreads", "gcc-libs", "glib2", "gettext-runtime", "libiconv", "pcre2", "zlib"):
             if (base / name).is_dir():
                 shutil.copytree(base / name, destination / name, dirs_exist_ok=True)
     else:
-        shutil.copy2("/usr/share/doc/libusb-1.0-0/copyright", destination / "libusb-copyright")
+        for package in ("libusb-1.0-0", "libglib2.0-0", "libpcre2-8-0", "zlib1g"):
+            shutil.copy2(Path("/usr/share/doc") / package / "copyright", destination / f"{package}-copyright")
 
 
 def main():
@@ -74,10 +82,12 @@ def main():
                "--specpath", str(ROOT / "build" / "pyinstaller"), "--paths", str(ROOT),
                "--collect-submodules", "mcp.server.mcpserver", "--collect-all", "mcp_types",
                "--recursive-copy-metadata", "mcp", "--copy-metadata", "numpy",
-               "--add-binary", f"{native}:slogic_mcp/bin"]
+               "--add-binary", f"{native}:slogic_mcp/bin",
+               "--add-data", f"{ROOT / 'third_party' / 'dsview' / 'res'}:slogic_mcp/bin/dslogic-res"]
     if sys.platform == "win32":
         mingw = Path(os.environ.get("SLOGIC_MINGW_BIN", "C:/msys64/ucrt64/bin"))
-        for name in ("libusb-1.0.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"):
+        for name in ("libusb-1.0.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
+                     "libglib-2.0-0.dll", "libintl-8.dll", "libiconv-2.dll", "libpcre2-8-0.dll", "zlib1.dll"):
             dll = mingw / name
             if not dll.is_file():
                 raise FileNotFoundError(dll)
@@ -96,13 +106,13 @@ def main():
     copy_licenses(staging / "licenses")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
-    manifest = {"product": "SLogic MCP", "source_dirty": dirty, "version": version, "platform": args.platform,
+    manifest = {"product": "Logic Analyzer MCP", "source_dirty": dirty, "version": version, "platform": args.platform,
                 "source_commit": commit, "python": platform.python_version(), "offline": True,
                 "dependencies": {d.metadata["Name"]: d.version for d in importlib.metadata.distributions()}}
     (staging / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     (staging / "SOURCE.txt").write_text(
         ("Local development build based on " if dirty else "Corresponding source: ")
-        + f"https://github.com/gjjisadog/slogic-mcp/tree/{commit}\n"
+        + f"https://github.com/gjjisadog/logic-analyzer-mcp/tree/{commit}\n"
         "Includes the native adapter, vendored GPL core, Python analysis, packaging scripts and build instructions.\n"
         "Python and package versions are recorded in manifest.json; licenses are in licenses/.\n", encoding="utf-8")
     release = ROOT / "dist" / "release"

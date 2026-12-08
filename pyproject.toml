@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slogic16u3-mcp"
-version = "0.4.0"
-description = "Headless Sipeed and ALIENTEK logic capture and waveform analysis over MCP"
+version = "0.5.0"
+description = "Headless Sipeed, ALIENTEK and DreamSourceLab logic capture and waveform analysis over MCP"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "GPL-3.0"}
@@ -21,7 +21,7 @@ slogic-mcp = "slogic_mcp.__main__:main"
 include = ["slogic_mcp*"]
 
 [tool.setuptools.package-data]
-slogic_mcp = ["bin/*"]
+slogic_mcp = ["bin/*", "bin/dslogic-res/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

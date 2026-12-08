@@ -36,7 +36,8 @@ async def verify_stdio(executable: Path, data: Path):
                 assert not response.is_error, response
                 return json.loads(response.content[0].text)
             caps = await call("logic_capabilities")
-            assert {p["model"] for p in caps["profiles"]} == {"SLogic16U3", "ATK-DL16", "ATK-DL16 Plus"}
+            assert {p["model"] for p in caps["profiles"]} == {
+                "SLogic16U3", "ATK-DL16", "ATK-DL16 Plus", "DSLogic U2Pro16"}
             data.mkdir(parents=True, exist_ok=True)
             fixture = data / "offline pulse.sr"
             with zipfile.ZipFile(fixture, "w") as archive:
@@ -76,7 +77,10 @@ def verify_installed(executable: Path, configs: Path, data: Path):
     assert run(executable, "--version").stdout.strip() == manifest["version"]
     entry = tomllib.loads((configs / "codex.toml").read_text(encoding="utf-8"))["mcp_servers"]["slogic16u3"]
     assert Path(entry["command"]).resolve() == executable.resolve() and entry["args"] == [], entry
-    assert Path(entry["env"]["SLOGIC_CLI"]).is_file()
+    native = Path(entry["env"]["SLOGIC_CLI"])
+    assert native.is_file()
+    for name in ("DSLogicU2Pro16.bin", "DSLogicU2Pro16.fw", "license.txt"):
+        assert (native.parent / "dslogic-res" / name).stat().st_size > 0
     for client in ("claude", "cursor"):
         entry = json.loads((configs / f"{client}.json").read_text(encoding="utf-8"))["mcpServers"]["slogic16u3"]
         assert Path(entry["command"]).resolve() == executable.resolve() and entry["args"] == []

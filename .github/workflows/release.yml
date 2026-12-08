@@ -26,17 +26,17 @@ jobs:
           python-version: '3.12'
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev ninja-build
+        run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev libglib2.0-dev zlib1g-dev ninja-build
       - name: Install macOS native dependencies
         if: runner.os == 'macOS'
-        run: brew install libusb pkg-config ninja openssl@3
+        run: brew install libusb glib pkg-config ninja openssl@3
       - uses: msys2/setup-msys2@v2
         id: msys2
         if: runner.os == 'Windows'
         with:
           msystem: UCRT64
           update: true
-          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libusb mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ninja
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libusb mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-ninja
       - name: Set Windows build paths
         if: runner.os == 'Windows'
         shell: pwsh

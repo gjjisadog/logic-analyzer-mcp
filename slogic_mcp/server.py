@@ -15,7 +15,8 @@ from .analysis.edge import bit_to_samples
 from .analysis.link import CHECKSUMS, decode_link
 from .analysis.pwm import analyze_pwm
 from .analysis.three_phase import analyze_three_phase
-from .backend import MAX_SAMPLES, Backend, LogicError, atk_capabilities, capabilities, require
+from .backend import Backend, LogicError, require
+from .devices import MAX_SAMPLES, capability_profiles, capabilities
 from .srzip import export_sr, import_sr
 from .viewer import Marker, export_view, viewer_action
 
@@ -65,18 +66,17 @@ def _load(capture_id: str, channels: list[int], max_samples: int | None):
 def logic_capabilities(device: str | None = None) -> dict:
     """Without a selector, list offline model profiles (legacy top-level SLogic limits).
     For a live USB port, device_id, serial or model, query its current rate/channel limits,
-    voltage range and trigger implementation. ATK model identification opens the device.
+    voltage range and trigger implementation. A driver may open the USB device to identify its model.
     """
     if device is None:
-        return {**capabilities(), "profiles": [capabilities(), atk_capabilities("ATK-DL16"),
-                                               atk_capabilities("ATK-DL16 Plus")]}
+        return {**capabilities(), "profiles": capability_profiles()}
     return backend.device_caps(backend.select(device, backend.status()["devices"]))
 
 
 @server.tool()
 @result_errors
 def logic_status() -> dict:
-    """Discover Sipeed and ALIENTEK analyzers with backend, USB port, serial (when available)
+    """Discover supported USB analyzers with backend, USB port, serial (when available)
     and device_id. Query logic_capabilities(device_id) for hardware-specific limits.
     """
     return backend.status()
@@ -89,10 +89,10 @@ def logic_capture(channels: list[int] | None = None, sample_rate_hz: int = 20_00
                   trigger: str = "none", trigger_channel: int = 0,
                   pretrigger_percent: int = 0, timeout_ms: int = 10_000,
                   device: str | None = None, background: bool = False) -> dict:
-    """Capture physical digital channels on a SLogic16U3 or ATK-DL16/Plus. Select by
+    """Capture physical digital channels on a supported USB analyzer. Select by
     device_id, serial, USB port or model. Multiple matches require an explicit device_id.
     SLogic uses streaming and software triggers (800 MHz requires CH0..CH3 on USB3).
-    ATK uses onboard buffer and hardware triggers. Query logic_capabilities for exact limits.
+    Query logic_capabilities for the selected model's trigger implementation and capture limits.
     Trigger none/rising/falling/high/low/edge; pretrigger 0..90 percent. No implicit rate
     or channel changes. background=true returns a capture_id for status and cancellation.
     """

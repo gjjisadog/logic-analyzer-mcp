@@ -90,3 +90,10 @@ def test_native_cli_invalid_config():
                                 capture_output=True, text=True, timeout=15)
         assert result.returncode != 0
         assert json.loads(result.stdout)["error_code"] == "INVALID_CONFIG"
+    for command, args, error in (
+        ("atk-capture", ["--threshold", "5.1"], "INVALID_CONFIG"),
+        ("dslogic-capture", ["--channels", "257", "--sample-rate", "1000000000"], "BANDWIDTH_EXCEEDED"),
+    ):
+        result = subprocess.run([str(cli), command, "--out", ".", *args],
+                                capture_output=True, text=True, timeout=15)
+        assert result.returncode != 0 and json.loads(result.stdout)["error_code"] == error

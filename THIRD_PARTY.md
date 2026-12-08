@@ -18,5 +18,7 @@
   提交 `664d828f8861b7104abf920496c86d89c08bb37b`。沿用设备协议、USB 收发、能力与板载缓冲采集。
   本项目适配了按完整 USB 端口打开设备、精确采样深度、取消、触发确认与逐通道位流输出；原生适配入口为 `native/atk.cpp`。
 
+- `third_party/dsview/` 取自 DreamSourceLab [DSView v1.3.2](https://github.com/DreamSourceLab/DSView/tree/03131dd261f08f84262c0172fd051b16cc3bb586) 的 `libsigrok4DSL`、共用日志和 MiniZip 组件，保留各文件原始许可声明。此处仅注册 DSLogic 驱动，限制扫描到所选 U2Pro16 USB 端口，另适配了固件重连轮询、头文件与固件路径、清理返回值。`res/DSLogicU2Pro16.bin` 来自同一版本，`res/DSLogicU2Pro16.fw` 来自参考项目 `DSLogicU2Pro16MCP` 提交 `8f07dbf68003b9e7fa181d997a2d3a33f568fe52` 的 `runtime/res`，固件许可见 `res/license.txt`。原生采集入口为 `native/dslogic.cpp`。
+
 更新后端时应重新核对采样率、通道档位、USB 链路限速、首字节丢弃、
 采样格式、触发以及报告语义，并运行 CTest 和 pytest。
