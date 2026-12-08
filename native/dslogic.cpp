@@ -257,7 +257,7 @@ static int capture(libusb_context *, libusb_device *device, const char *port, co
     {
         Driver driver;
         active = &state;
-        ds_set_firmware_resource_dir(resource_path.c_str());
+        ds_set_firmware_resource_dir(reinterpret_cast<const char *>(resource_path.c_str()));
         ds_set_datafeed_callback(on_data);
         ds_set_event_callback(on_event);
         if (ds_lib_init() != SR_OK) return cli_error("DEVICE_INIT_FAILED", "Cannot initialize the DSView driver");
