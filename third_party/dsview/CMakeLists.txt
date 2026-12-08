@@ -12,7 +12,6 @@ add_library(dsview_core STATIC
 target_include_directories(dsview_core PUBLIC libsigrok4DSL common)
 target_link_libraries(dsview_core PUBLIC PkgConfig::LIBUSB PkgConfig::GLIB Threads::Threads ZLIB::ZLIB)
 if(WIN32)
-    target_sources(dsview_core PRIVATE common/minizip/iowin32.c)
     target_link_libraries(dsview_core PRIVATE ws2_32)
 else()
     target_link_libraries(dsview_core PRIVATE m)
