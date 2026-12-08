@@ -6,7 +6,12 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0>=1.0.24)
 pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
 find_package(Threads REQUIRED)
-find_package(ZLIB REQUIRED)
+if(WIN32)
+    pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
+    add_library(ZLIB::ZLIB ALIAS PkgConfig::ZLIB)
+else()
+    find_package(ZLIB REQUIRED)
+endif()
 
 # Keep the official core byte-identical; the CLI is the only adapter.
 set(SLOGIC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libslogic)
