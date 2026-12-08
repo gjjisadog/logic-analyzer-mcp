@@ -14,6 +14,8 @@ import sysconfig
 import tarfile
 import tomllib
 
+from windows_runtime import runtime_dlls
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -51,7 +53,8 @@ def copy_licenses(destination: Path):
                     shutil.copy2(prefix / name, destination / f"{formula}-{name}")
     elif sys.platform == "win32":
         base = Path(os.environ.get("SLOGIC_MINGW_BIN", "C:/msys64/ucrt64/bin")).parent / "share" / "licenses"
-        for name in ("libusb", "winpthreads", "gcc-libs", "glib2", "gettext-runtime", "libiconv", "pcre2", "zlib"):
+        for name in ("libusb", "winpthreads", "libwinpthread", "gcc-libs", "libgcc", "libstdc++",
+                     "glib2", "gettext-runtime", "libiconv", "pcre2", "zlib"):
             if (base / name).is_dir():
                 shutil.copytree(base / name, destination / name, dirs_exist_ok=True)
     else:
@@ -85,12 +88,7 @@ def main():
                "--add-binary", f"{native}:slogic_mcp/bin",
                "--add-data", f"{ROOT / 'third_party' / 'dsview' / 'res'}:slogic_mcp/bin/dslogic-res"]
     if sys.platform == "win32":
-        mingw = Path(os.environ.get("SLOGIC_MINGW_BIN", "C:/msys64/ucrt64/bin"))
-        for name in ("libusb-1.0.dll", "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll",
-                     "libglib-2.0-0.dll", "libintl-8.dll", "libiconv-2.dll", "libpcre2-8-0.dll", "zlib1.dll"):
-            dll = mingw / name
-            if not dll.is_file():
-                raise FileNotFoundError(dll)
+        for dll in runtime_dlls(native):
             command += ["--add-binary", f"{dll}:slogic_mcp/bin"]
     run(*command, ROOT / "packaging" / "entry.py")
     shutil.copytree(ROOT / "dist" / "bundle" / "slogic-mcp", staging, symlinks=True)

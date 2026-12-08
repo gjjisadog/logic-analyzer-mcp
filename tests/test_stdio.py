@@ -89,6 +89,7 @@ def test_native_cli_invalid_config():
         result = subprocess.run([str(cli), "capture", "--out", "unused.raw", *args],
                                 capture_output=True, text=True, timeout=15)
         assert result.returncode != 0
+        assert result.stdout, f"{result.args!r} exited with {result.returncode:#x}: {result.stderr}"
         assert json.loads(result.stdout)["error_code"] == "INVALID_CONFIG"
     for command, args, error in (
         ("atk-capture", ["--threshold", "5.1"], "INVALID_CONFIG"),
